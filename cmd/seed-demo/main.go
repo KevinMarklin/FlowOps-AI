@@ -169,40 +169,40 @@ type demoSLANotification struct {
 }
 
 type demoTicketSpec struct {
-	Key                  string
-	Subject              string
-	RawText              string
-	Channel              string
-	UserEmail            string
-	RequesterID          string
-	Department           string
-	Priority             string
-	ExtractedSummary     string
-	RAGAnswer            string
-	OperatorReply        string
-	Status               string
-	RequesterClosed      bool
-	AssigneeID           string
-	WorkflowStatus       string
-	AssetID              string
-	DaysAgo              int
-	HourOffset           int
-	ResolveAfterMinutes  int
-	WorkSeconds          float64
-	RatingScore          int
-	RatingComment        string
-	RateOperatorMsg      bool
-	ClosureReason        string
-	CyclicHandoff        bool
-	FeedbackEscalated    bool
-	ExplicitSLABreach    bool
-	ExplicitSLAWarning   bool
-	SLANotifications     []demoSLANotification
-	AIReview             *demoFeedbackReview
-	AITraceSourceTitle   string
-	AITraceSourceDoc     string
-	AITraceSteps         []traceStep
-	LinkDemoWorkflowRun  bool
+	Key                 string
+	Subject             string
+	RawText             string
+	Channel             string
+	UserEmail           string
+	RequesterID         string
+	Department          string
+	Priority            string
+	ExtractedSummary    string
+	RAGAnswer           string
+	OperatorReply       string
+	Status              string
+	RequesterClosed     bool
+	AssigneeID          string
+	WorkflowStatus      string
+	AssetID             string
+	DaysAgo             int
+	HourOffset          int
+	ResolveAfterMinutes int
+	WorkSeconds         float64
+	RatingScore         int
+	RatingComment       string
+	RateOperatorMsg     bool
+	ClosureReason       string
+	CyclicHandoff       bool
+	FeedbackEscalated   bool
+	ExplicitSLABreach   bool
+	ExplicitSLAWarning  bool
+	SLANotifications    []demoSLANotification
+	AIReview            *demoFeedbackReview
+	AITraceSourceTitle  string
+	AITraceSourceDoc    string
+	AITraceSteps        []traceStep
+	LinkDemoWorkflowRun bool
 }
 
 func main() {
@@ -1323,8 +1323,8 @@ func buildDemoTickets() []demoTicketSpec {
 		// ===== Group A: 15 auto_resolved tickets (46.9% Deflection Rate!) =====
 		{
 			Key: "demo-01", Subject: "Подключение к FA-WiFi на Ленинградском пр-те 49",
-			RawText:          "Здравствуйте, я Смирнова Анна Сергеевна, тел. +7 (916) 555-12-34. Не подключается FA-WiFi на ноутбуке в корпусе на Ленинградском пр-те 49, перезапуск Wi-Fi уже пробовала.",
-			Channel:          "web", Department: "IT", Priority: "low",
+			RawText: "Здравствуйте, я Смирнова Анна Сергеевна, тел. +7 (916) 555-12-34. Не подключается FA-WiFi на ноутбуке в корпусе на Ленинградском пр-те 49, перезапуск Wi-Fi уже пробовала.",
+			Channel: "web", Department: "IT", Priority: "low",
 			ExtractedSummary: "Проблема подключения к сети FA-WiFi в корпусе на Ленинградском пр-те 49.",
 			RAGAnswer:        wifiAnswer, Status: "auto_resolved", RequesterClosed: true,
 			DaysAgo: 13, HourOffset: 2, ResolveAfterMinutes: 6, RatingScore: 5,
@@ -1346,8 +1346,8 @@ func buildDemoTickets() []demoTicketSpec {
 		},
 		{
 			Key: "demo-02", Subject: "Предупреждение о сертификате FA-WiFi на смартфоне",
-			RawText:          "При подключении к FA-WiFi в корпусе на Кибальчича телефон пишет предупреждение о сертификате, можно ли его пропустить?",
-			Channel:          "telegram", Department: "IT", Priority: "medium",
+			RawText: "При подключении к FA-WiFi в корпусе на Кибальчича телефон пишет предупреждение о сертификате, можно ли его пропустить?",
+			Channel: "telegram", Department: "IT", Priority: "medium",
 			ExtractedSummary: "Вопрос по предупреждению сертификата в сети FA-WiFi.",
 			RAGAnswer:        wifiAnswer, Status: "auto_resolved", RequesterClosed: true,
 			DaysAgo: 12, HourOffset: 4, ResolveAfterMinutes: 5, RatingScore: 5,
@@ -1356,8 +1356,8 @@ func buildDemoTickets() []demoTicketSpec {
 		},
 		{
 			Key: "demo-03", Subject: "Как подключиться к кампусному Wi-Fi",
-			RawText:          "Подскажите, пожалуйста, как авторизоваться в вай-фай сети FA-WiFi с нового ноутбука? Пишу с почты student@fa.demo.",
-			Channel:          "web", Department: "IT", Priority: "low",
+			RawText: "Подскажите, пожалуйста, как авторизоваться в вай-фай сети FA-WiFi с нового ноутбука? Пишу с почты student@fa.demo.",
+			Channel: "web", Department: "IT", Priority: "low",
 			ExtractedSummary: "Запрос инструкции первичной авторизации в сети FA-WiFi.",
 			RAGAnswer:        wifiAnswer, Status: "auto_resolved", RequesterClosed: true,
 			DaysAgo: 9, HourOffset: 3, ResolveAfterMinutes: 8, RatingScore: 4,
@@ -1365,8 +1365,8 @@ func buildDemoTickets() []demoTicketSpec {
 		},
 		{
 			Key: "demo-04", Subject: "Восстановление пароля от личного кабинета ЭИОС",
-			RawText:          "Забыла пароль от личного кабинета и образовательного портала ЭИОС. Мой контакт +7 903 444-88-11, помогите восстановить вход.",
-			Channel:          "web", Department: "IT", Priority: "medium",
+			RawText: "Забыла пароль от личного кабинета и образовательного портала ЭИОС. Мой контакт +7 903 444-88-11, помогите восстановить вход.",
+			Channel: "web", Department: "IT", Priority: "medium",
 			ExtractedSummary: "Восстановление пароля от ЛК и образовательного портала ЭИОС.",
 			RAGAnswer:        portalAnswer, Status: "auto_resolved", RequesterClosed: true,
 			DaysAgo: 12, HourOffset: 1, ResolveAfterMinutes: 7, RatingScore: 5,
@@ -1375,8 +1375,8 @@ func buildDemoTickets() []demoTicketSpec {
 		},
 		{
 			Key: "demo-05", Subject: "Не приходит письмо сброса пароля в ЛК студента",
-			RawText:          "Нажала «Забыли пароль» в личном кабинете студента, но письмо не вижу. Как безопасно восстановить пароль портала?",
-			Channel:          "telegram", Department: "IT", Priority: "low",
+			RawText: "Нажала «Забыли пароль» в личном кабинете студента, но письмо не вижу. Как безопасно восстановить пароль портала?",
+			Channel: "telegram", Department: "IT", Priority: "low",
 			ExtractedSummary: "Уточнение порядка восстановления пароля в ЛК студента.",
 			RAGAnswer:        portalAnswer, Status: "auto_resolved", RequesterClosed: true,
 			DaysAgo: 10, HourOffset: 5, ResolveAfterMinutes: 9, RatingScore: 5,
@@ -1384,8 +1384,8 @@ func buildDemoTickets() []demoTicketSpec {
 		},
 		{
 			Key: "demo-06", Subject: "Сброс пароля на образовательном портале",
-			RawText:          "Добрый день! Я Иванов Сергей Петрович, не могу вспомнить пароль от образовательного портала ЭИОС перед семинаром.",
-			Channel:          "web", Department: "IT", Priority: "medium",
+			RawText: "Добрый день! Я Иванов Сергей Петрович, не могу вспомнить пароль от образовательного портала ЭИОС перед семинаром.",
+			Channel: "web", Department: "IT", Priority: "medium",
 			ExtractedSummary: "Самостоятельный сброс пароля на образовательном портале.",
 			RAGAnswer:        portalAnswer, Status: "auto_resolved", RequesterClosed: true,
 			DaysAgo: 6, HourOffset: 2, ResolveAfterMinutes: 4, RatingScore: 5,
@@ -1393,8 +1393,8 @@ func buildDemoTickets() []demoTicketSpec {
 		},
 		{
 			Key: "demo-07", Subject: "Заказ справки об обучении по месту требования",
-			RawText:          "Подскажите, где в электронном виде заказать справку об обучении по месту требования в Финуниверситете?",
-			Channel:          "web", Department: "Academic", Priority: "low",
+			RawText: "Подскажите, где в электронном виде заказать справку об обучении по месту требования в Финуниверситете?",
+			Channel: "web", Department: "Academic", Priority: "low",
 			ExtractedSummary: "Запрос порядка оформления справки об обучении через Студенческий офис.",
 			RAGAnswer:        studyCertAnswer, Status: "auto_resolved", RequesterClosed: true,
 			DaysAgo: 11, HourOffset: 3, ResolveAfterMinutes: 5, RatingScore: 5,
@@ -1403,8 +1403,8 @@ func buildDemoTickets() []demoTicketSpec {
 		},
 		{
 			Key: "demo-08", Subject: "Справка об обучении для работодателя через МФЦ",
-			RawText:          "Нужна справка об обучении для работодателя. Обращаться в МФЦ или в Студенческий офис? Телефон для связи +7 926 111-22-33.",
-			Channel:          "telegram", Department: "Academic", Priority: "low",
+			RawText: "Нужна справка об обучении для работодателя. Обращаться в МФЦ или в Студенческий офис? Телефон для связи +7 926 111-22-33.",
+			Channel: "telegram", Department: "Academic", Priority: "low",
 			ExtractedSummary: "Уточнение канала заказа справки об обучении.",
 			RAGAnswer:        studyCertAnswer, Status: "auto_resolved", RequesterClosed: true,
 			DaysAgo: 8, HourOffset: 6, ResolveAfterMinutes: 6, RatingScore: 4,
@@ -1412,8 +1412,8 @@ func buildDemoTickets() []demoTicketSpec {
 		},
 		{
 			Key: "demo-09", Subject: "Электронная справка о текущем обучении",
-			RawText:          "Можно ли получить справку, подтверждающую текущее обучение, через «Электронные обращения» без визита в корпус?",
-			Channel:          "web", Department: "Academic", Priority: "low",
+			RawText: "Можно ли получить справку, подтверждающую текущее обучение, через «Электронные обращения» без визита в корпус?",
+			Channel: "web", Department: "Academic", Priority: "low",
 			ExtractedSummary: "Порядок подачи электронного обращения на справку об обучении.",
 			RAGAnswer:        studyCertAnswer, Status: "auto_resolved", RequesterClosed: true,
 			DaysAgo: 4, HourOffset: 2, ResolveAfterMinutes: 5, RatingScore: 5,
@@ -1421,8 +1421,8 @@ func buildDemoTickets() []demoTicketSpec {
 		},
 		{
 			Key: "demo-10", Subject: "Справка для военкомата (Приложение №4)",
-			RawText:          "Как получить справку для военкомата об очном обучении (Приложение №4)? Нужен ли визит в военно-учётный стол?",
-			Channel:          "web", Department: "HR", Priority: "medium",
+			RawText: "Как получить справку для военкомата об очном обучении (Приложение №4)? Нужен ли визит в военно-учётный стол?",
+			Channel: "web", Department: "HR", Priority: "medium",
 			ExtractedSummary: "Порядок оформления справки для военного комиссариата.",
 			RAGAnswer:        militaryAnswer, Status: "auto_resolved", RequesterClosed: true,
 			DaysAgo: 11, HourOffset: 5, ResolveAfterMinutes: 7, RatingScore: 5,
@@ -1430,8 +1430,8 @@ func buildDemoTickets() []demoTicketSpec {
 		},
 		{
 			Key: "demo-11", Subject: "Постановка на воинский учёт первокурсника",
-			RawText:          "Я Петров Алексей Иванович, поступил на 1 курс, куда обращаться по вопросу воинского учёта и справки в военкомат?",
-			Channel:          "telegram", Department: "HR", Priority: "low",
+			RawText: "Я Петров Алексей Иванович, поступил на 1 курс, куда обращаться по вопросу воинского учёта и справки в военкомат?",
+			Channel: "telegram", Department: "HR", Priority: "low",
 			ExtractedSummary: "Навигация по постановке на воинский учёт в ВУС Финуниверситета.",
 			RAGAnswer:        militaryAnswer, Status: "auto_resolved", RequesterClosed: true,
 			DaysAgo: 7, HourOffset: 4, ResolveAfterMinutes: 8, RatingScore: 5,
@@ -1439,8 +1439,8 @@ func buildDemoTickets() []demoTicketSpec {
 		},
 		{
 			Key: "demo-12", Subject: "Получение справки из военно-учётного стола",
-			RawText:          "Подскажите порядок получения справки для военкомата через Студенческий офис или ВУС в текущем учебном году.",
-			Channel:          "web", Department: "HR", Priority: "low",
+			RawText: "Подскажите порядок получения справки для военкомата через Студенческий офис или ВУС в текущем учебном году.",
+			Channel: "web", Department: "HR", Priority: "low",
 			ExtractedSummary: "Уточнение маршрута получения справки ВУС.",
 			RAGAnswer:        militaryAnswer, Status: "auto_resolved", RequesterClosed: true,
 			DaysAgo: 3, HourOffset: 5, ResolveAfterMinutes: 6, RatingScore: 4,
@@ -1448,8 +1448,8 @@ func buildDemoTickets() []demoTicketSpec {
 		},
 		{
 			Key: "demo-13", Subject: "Сроки сдачи авансового отчёта после командировки",
-			RawText:          "Вернулась из командировки в Санкт-Петербург. Какие документы нужны для авансового отчёта в УБУиО и в какой срок его сдать?",
-			Channel:          "web", Department: "Accounting", Priority: "low",
+			RawText: "Вернулась из командировки в Санкт-Петербург. Какие документы нужны для авансового отчёта в УБУиО и в какой срок его сдать?",
+			Channel: "web", Department: "Accounting", Priority: "low",
 			ExtractedSummary: "Консультация по срокам и документам для авансового отчёта.",
 			RAGAnswer:        advanceAnswer, Status: "auto_resolved", RequesterClosed: true,
 			DaysAgo: 10, HourOffset: 2, ResolveAfterMinutes: 7, RatingScore: 5,
@@ -1458,8 +1458,8 @@ func buildDemoTickets() []demoTicketSpec {
 		},
 		{
 			Key: "demo-14", Subject: "Перечень документов к авансовому отчёту по подотчёту",
-			RawText:          "Нужно отчитаться по подотчётным средствам за проезд и проживание. Какая форма авансового отчёта применяется в бухгалтерии?",
-			Channel:          "email", Department: "Accounting", Priority: "low",
+			RawText: "Нужно отчитаться по подотчётным средствам за проезд и проживание. Какая форма авансового отчёта применяется в бухгалтерии?",
+			Channel: "email", Department: "Accounting", Priority: "low",
 			ExtractedSummary: "Запрос формы и состава документов авансового отчёта.",
 			RAGAnswer:        advanceAnswer, Status: "auto_resolved", RequesterClosed: true,
 			DaysAgo: 5, HourOffset: 3, ResolveAfterMinutes: 10, RatingScore: 5,
@@ -1467,8 +1467,8 @@ func buildDemoTickets() []demoTicketSpec {
 		},
 		{
 			Key: "demo-15", Subject: "Возврат остатка аванса по командировке",
-			RawText:          "После командировки остался неизрасходованный остаток аванса. Как правильно оформить авансовый отчёт и возврат средств?",
-			Channel:          "web", Department: "Accounting", Priority: "low",
+			RawText: "После командировки остался неизрасходованный остаток аванса. Как правильно оформить авансовый отчёт и возврат средств?",
+			Channel: "web", Department: "Accounting", Priority: "low",
 			ExtractedSummary: "Порядок оформления авансового отчёта и возврата остатка.",
 			RAGAnswer:        advanceAnswer, Status: "auto_resolved", RequesterClosed: true,
 			DaysAgo: 2, HourOffset: 4, ResolveAfterMinutes: 5, RatingScore: 5,
@@ -1512,8 +1512,8 @@ func buildDemoTickets() []demoTicketSpec {
 		// ===== Group C: 3 closed tickets with cyclic handoffs (IT -> Academic -> IT) =====
 		{
 			Key: "demo-20", Subject: "Не отображается расписание пересдач в ЛК студента ФИТиАБД",
-			RawText:          "В личном кабинете студента ФИТиАБД пропал блок с расписанием пересдач на декабрь. Деканат говорит, что данные внесены.",
-			Channel:          "web", Department: "IT", Priority: "medium",
+			RawText: "В личном кабинете студента ФИТиАБД пропал блок с расписанием пересдач на декабрь. Деканат говорит, что данные внесены.",
+			Channel: "web", Department: "IT", Priority: "medium",
 			ExtractedSummary: "Отсутствует отображение расписания пересдач в ЛК после обновления деканата.",
 			OperatorReply:    "Проверили выгрузку расписания вместе с деканатом ФИТиАБД: обновили кэш синхронизации между деканатом и ЛК, расписание пересдач снова отображается.",
 			Status:           "closed", RequesterClosed: true, AssigneeID: memberOperatorID,
@@ -1522,8 +1522,8 @@ func buildDemoTickets() []demoTicketSpec {
 		},
 		{
 			Key: "demo-21", Subject: "Нет доступа к курсу в Moodle после перевода между группами",
-			RawText:          "После перевода в другую учебную группу в Moodle пропал доступ к курсу «Финансовый анализ» и заданиям семинара.",
-			Channel:          "telegram", Department: "IT", Priority: "medium",
+			RawText: "После перевода в другую учебную группу в Moodle пропал доступ к курсу «Финансовый анализ» и заданиям семинара.",
+			Channel: "telegram", Department: "IT", Priority: "medium",
 			ExtractedSummary: "Рассинхронизация прав доступа в Moodle после перевода студента между группами.",
 			OperatorReply:    "Деканат подтвердил приказ о переводе, ДЦТ принудительно перепривязала учётную запись к новой группе в Moodle. Доступ к курсу восстановлен.",
 			Status:           "closed", RequesterClosed: true, AssigneeID: memberOperatorID,
@@ -1532,8 +1532,8 @@ func buildDemoTickets() []demoTicketSpec {
 		},
 		{
 			Key: "demo-22", Subject: "Ошибка выгрузки справки об успеваемости в ЭИОС",
-			RawText:          "При попытке скачать электронную справку об успеваемости в ЭИОС формируется пустой PDF-файл без оценок за прошлый семестр.",
-			Channel:          "web", Department: "IT", Priority: "medium",
+			RawText: "При попытке скачать электронную справку об успеваемости в ЭИОС формируется пустой PDF-файл без оценок за прошлый семестр.",
+			Channel: "web", Department: "IT", Priority: "medium",
 			ExtractedSummary: "Пустой PDF при выгрузке справки об успеваемости из ЭИОС.",
 			OperatorReply:    "Совместно со Студенческим офисом сверили ведомость прошлого семестра и исправили шаблон генерации PDF в ЭИОС. Повторная выгрузка работает корректно.",
 			Status:           "closed", RequesterClosed: true, AssigneeID: memberOperatorID,
@@ -1544,8 +1544,8 @@ func buildDemoTickets() []demoTicketSpec {
 		// ===== Group D: 2 SLA warning / breach tickets + ticket_sla_notifications =====
 		{
 			Key: "demo-23", Subject: "Не работает корпоративный VPN при подключении к 1С:Университет",
-			RawText:          "Из удалённого режима не устанавливается защищённый VPN-туннель к серверу 1С:Университет, клиент зависает на этапе проверки шлюза. Срочно нужно закрыть расчёт ведомостей.",
-			Channel:          "web", Department: "IT", Priority: "high",
+			RawText: "Из удалённого режима не устанавливается защищённый VPN-туннель к серверу 1С:Университет, клиент зависает на этапе проверки шлюза. Срочно нужно закрыть расчёт ведомостей.",
+			Channel: "web", Department: "IT", Priority: "high",
 			ExtractedSummary: "Критичный сбой VPN-доступа к 1С:Университет у сотрудника.",
 			Status:           "assigned_to_operator", AssigneeID: memberOperatorID,
 			DaysAgo: 2, HourOffset: 1, WorkSeconds: 480,
@@ -1557,8 +1557,8 @@ func buildDemoTickets() []demoTicketSpec {
 		},
 		{
 			Key: "demo-24", Subject: "Срочное согласование счёта на продление лицензии ВКС для кафедры",
-			RawText:          "Просим срочно проверить комплект документов и счёт на продление корпоративной лицензии ВКС для проведения защит ВКР на следующей неделе.",
-			Channel:          "email", Department: "Accounting", Priority: "high",
+			RawText: "Просим срочно проверить комплект документов и счёт на продление корпоративной лицензии ВКС для проведения защит ВКР на следующей неделе.",
+			Channel: "email", Department: "Accounting", Priority: "high",
 			ExtractedSummary: "Срочное согласование оплаты лицензии ВКС в УБУиО.",
 			Status:           "assigned_to_operator", AssigneeID: memberOperatorID,
 			DaysAgo: 0, HourOffset: 6, WorkSeconds: 240,
@@ -1571,8 +1571,8 @@ func buildDemoTickets() []demoTicketSpec {
 		// ===== Group E: 3 open / in-progress tickets for live operator demo =====
 		{
 			Key: "demo-25", Subject: "Согласование служебной командировки на конференцию в Казань",
-			RawText:          "Прошу согласовать служебную командировку в г. Казань с 10 по 12 декабря для участия в конференции «Цифровые финансы и ИИ в образовании». Проживание и перелёт планируются за счёт научного гранта факультета.",
-			Channel:          "web", Department: "HR", Priority: "medium",
+			RawText: "Прошу согласовать служебную командировку в г. Казань с 10 по 12 декабря для участия в конференции «Цифровые финансы и ИИ в образовании». Проживание и перелёт планируются за счёт научного гранта факультета.",
+			Channel: "web", Department: "HR", Priority: "medium",
 			ExtractedSummary: "Заявка на межподразделенческое согласование командировки в Казань (руководитель + бухгалтерия).",
 			Status:           "assigned_to_operator", AssigneeID: memberOperatorID, WorkflowStatus: "running",
 			DaysAgo: 0, HourOffset: 3, WorkSeconds: 300,
@@ -1580,16 +1580,16 @@ func buildDemoTickets() []demoTicketSpec {
 		},
 		{
 			Key: "demo-26", Subject: "Не включается проектор и пропадает Wi-Fi в ауд. 405 перед лекцией",
-			RawText:          "В аудитории 405 на Ленинградском пр-те 49 проектор Epson EB-2250U не видит сигнал по HDMI, через 15 минут начинается потоковая лекция. Одновременно нестабильно работает FA-WiFi у кафедры.",
-			Channel:          "web", Department: "IT", Priority: "high",
+			RawText: "В аудитории 405 на Ленинградском пр-те 49 проектор Epson EB-2250U не видит сигнал по HDMI, через 15 минут начинается потоковая лекция. Одновременно нестабильно работает FA-WiFi у кафедры.",
+			Channel: "web", Department: "IT", Priority: "high",
 			ExtractedSummary: "Срочный инцидент в ауд. 405: нет сигнала HDMI на проекторе Epson EB-2250U и нестабильный Wi-Fi.",
 			Status:           "assigned_to_operator", AssigneeID: memberOperatorID, AssetID: "aud405",
 			DaysAgo: 0, HourOffset: 1, WorkSeconds: 360,
 		},
 		{
 			Key: "demo-27", Subject: "МФУ Kyocera на 3 этаже выдаёт замятие бумаги и ошибку тонера",
-			RawText:          "На 3 этаже корпуса на ул. Кибальчича д. 1 сетевое МФУ Kyocera остановило печать материалов к экзамену, горит индикатор замены тонера и замятие лотка 2.",
-			Channel:          "web", Department: "IT", Priority: "medium",
+			RawText: "На 3 этаже корпуса на ул. Кибальчича д. 1 сетевое МФУ Kyocera остановило печать материалов к экзамену, горит индикатор замены тонера и замятие лотка 2.",
+			Channel: "web", Department: "IT", Priority: "medium",
 			ExtractedSummary: "Замятие лотка 2 и низкий уровень тонера на МФУ Kyocera (3 этаж, Кибальчича д. 1).",
 			Status:           "new", AssetID: "mfu-3f",
 			DaysAgo: 0, HourOffset: 1,
@@ -1598,8 +1598,8 @@ func buildDemoTickets() []demoTicketSpec {
 		// ===== Group F: 2 tickets with negative AI feedback (2★) + Admin AI Feedback Review #2 =====
 		{
 			Key: "demo-28", Subject: "Справка об оплате обучения для налогового вычета",
-			RawText:          taxCertRawText,
-			Channel:          "web", Department: "Accounting", Priority: "medium",
+			RawText: taxCertRawText,
+			Channel: "web", Department: "Accounting", Priority: "medium",
 			ExtractedSummary: "Запрос справки об оплате образовательных услуг для налогового вычета.",
 			RAGAnswer:        studyCertAnswer,
 			OperatorReply:    "Для налогового вычета требуется специальная «Справка об оплате образовательных услуг» по форме ФНС — её оформляет УБУиО (каб. 214, Ленинградский пр-т 51/1) по заявлению и договору, а не стандартная справка об обучении из Студенческого офиса.",
@@ -1624,8 +1624,8 @@ func buildDemoTickets() []demoTicketSpec {
 		},
 		{
 			Key: "demo-29", Subject: "Оформление справки для налогового вычета за обучение",
-			RawText:          taxCertRawText,
-			Channel:          "telegram", Department: "Accounting", Priority: "medium",
+			RawText: taxCertRawText,
+			Channel: "telegram", Department: "Accounting", Priority: "medium",
 			ExtractedSummary: "Повторный запрос справки об оплате обучения для ФНС.",
 			RAGAnswer:        studyCertAnswer,
 			OperatorReply:    "Направили шаблон заявления на справку об оплате образовательных услуг для ФНС в УБУиО. Срок подготовки составляет до 10 рабочих дней.",
@@ -1639,8 +1639,8 @@ func buildDemoTickets() []demoTicketSpec {
 		// ===== Group G: 3 closed operator-handled tickets across IT/Facilities/HR =====
 		{
 			Key: "demo-30", Subject: "Установка Python и клиента PostgreSQL в компьютерном классе 210",
-			RawText:          "На рабочей станции #12 в компьютерном классе 210 отсутствует актуальный клиент PostgreSQL и библиотеки Python для лабораторной работы по анализу данных.",
-			Channel:          "web", Department: "IT", Priority: "medium",
+			RawText: "На рабочей станции #12 в компьютерном классе 210 отсутствует актуальный клиент PostgreSQL и библиотеки Python для лабораторной работы по анализу данных.",
+			Channel: "web", Department: "IT", Priority: "medium",
 			ExtractedSummary: "Доустановка учебного ПО на рабочую станцию #12 в кл. 210.",
 			OperatorReply:    "Установили Python 3.12 и клиент psql на рабочую станцию #12 (pc-lab210), проверили подключение к учебному стенду.",
 			Status:           "closed", RequesterClosed: true, AssigneeID: memberOperatorID, AssetID: "pc-lab210",
@@ -1649,8 +1649,8 @@ func buildDemoTickets() []demoTicketSpec {
 		},
 		{
 			Key: "demo-31", Subject: "Замена светильников и настройка кондиционера в аудитории 312",
-			RawText:          "В аудитории 312 мерцают две потолочные лампы и не регулируется температура кондиционера. Проводить пары можно, но освещение мешает работе с проектором.",
-			Channel:          "web", Department: "Facilities", Priority: "low",
+			RawText: "В аудитории 312 мерцают две потолочные лампы и не регулируется температура кондиционера. Проводить пары можно, но освещение мешает работе с проектором.",
+			Channel: "web", Department: "Facilities", Priority: "low",
 			ExtractedSummary: "Заявка в АХО на замену светильников и обслуживание кондиционера в ауд. 312.",
 			OperatorReply:    "Инженер АХО заменил LED-панели и выполнил сброс контроллера кондиционера в аудитории 312.",
 			Status:           "closed", RequesterClosed: true, AssigneeID: memberOperatorID,
@@ -1659,8 +1659,8 @@ func buildDemoTickets() []demoTicketSpec {
 		},
 		{
 			Key: "demo-32", Subject: "Запрос справки 2-НДФЛ и выписки из трудовой книжки",
-			RawText:          "Добрый день! Я Соколов Игорь Николаевич, тел. +7 (915) 222-33-44, прошу подготовить справку 2-НДФЛ за 2025 год и заверенную выписку из трудовой книжки.",
-			Channel:          "web", Department: "HR", Priority: "low",
+			RawText: "Добрый день! Я Соколов Игорь Николаевич, тел. +7 (915) 222-33-44, прошу подготовить справку 2-НДФЛ за 2025 год и заверенную выписку из трудовой книжки.",
+			Channel: "web", Department: "HR", Priority: "low",
 			ExtractedSummary: "Кадровый запрос сотрудника на справку 2-НДФЛ и выписку из трудовой книжки.",
 			OperatorReply:    "Запрос передан в УКО и УБУиО. Заверенная выписка и справка 2-НДФЛ готовы к выдаче в каб. 108 по предъявлении удостоверения.",
 			Status:           "closed", RequesterClosed: true, AssigneeID: memberOperatorID,
