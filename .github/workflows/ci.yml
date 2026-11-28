@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  go-test:
+    name: Go build, vet & tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: secret
+          POSTGRES_DB: flowops_security_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d flowops_security_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run go vet
+        run: go vet ./...
+
+      - name: Build all binaries
+        run: go build ./cmd/server ./cmd/evaluate ./cmd/seed-demo ./cmd/mock-1c
+
+      - name: Run Go test suite with race detector
+        env:
+          FLOWOPS_TEST_DATABASE_URL: postgres://postgres:secret@127.0.0.1:5432/flowops_security_test?sslmode=disable
+        run: go test -race ./... -count=1 -timeout=240s
+
+  ui-test:
+    name: Web JS syntax & UI tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Syntax check frontend scripts
+        run: |
+          for file in web/*.js; do
+            echo "Checking $file"
+            node --check "$file"
+          done
+
+      - name: Run UI unit tests
+        run: node --test tests/*.test.cjs
