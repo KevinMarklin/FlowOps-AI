@@ -1,0 +1,65 @@
+# Hackathon demo override: launches mock 1C OData service, seeds the
+# Financial University demo workspace (ws_fa_demo), and enables demo mode.
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build
+#
+# WARNING: Demo-only fallback secret key below is strictly for local/hackathon
+# demonstrations. Never reuse it in staging or production environments.
+
+services:
+  mock-1c:
+    build: .
+    command: ["/app/mock-1c"]
+    restart: unless-stopped
+    environment:
+      MOCK_1C_PORT: "8085"
+    ports:
+      - "127.0.0.1:8085:8085"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8085/healthz || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    mem_limit: 128m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  seed-demo:
+    build: .
+    command: ["/app/seed-demo"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+      mock-1c:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-secret}@db:5432/${POSTGRES_DB:-flowops}?sslmode=disable
+      FLOWOPS_DEMO_1C_URL: http://mock-1c:8085/odata/standard.odata
+      # Demo-only 32-byte Base64 AES-256-GCM key (not for production).
+      FLOWOPS_1C_SECRET_KEY: ${FLOWOPS_1C_SECRET_KEY:-Zmxvd29wcy1kZW1vLTFjLXNlY3JldC1rZXktMzJiISE=}
+    volumes:
+      - kbdata:/app/knowledge_base
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  app:
+    depends_on:
+      db:
+        condition: service_healthy
+      seed-demo:
+        condition: service_completed_successfully
+    environment:
+      FLOWOPS_DEMO_MODE: "true"
+      FLOWOPS_1C_ALLOWED_URLS: ${FLOWOPS_1C_ALLOWED_URLS:-http://mock-1c:8085/odata/standard.odata}
+      # Demo-only 32-byte Base64 AES-256-GCM key (not for production).
+      FLOWOPS_1C_SECRET_KEY: ${FLOWOPS_1C_SECRET_KEY:-Zmxvd29wcy1kZW1vLTFjLXNlY3JldC1rZXktMzJiISE=}
