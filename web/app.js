@@ -852,11 +852,23 @@
     first?.focus();
     return false;
   }
+  function originalRequestText(text) {
+    const value = String(text || '').replace(/\r\n/g, '\n');
+    const index = value.search(/\n(?:\n)?Уточнения (?:заявителя:|пропущены:)/);
+    return (index < 0 ? value : value.slice(0, index)).trim();
+  }
   function intakeContextMarkup(text) {
+    if (!['admin', 'operator'].includes(state.user?.role)) return '';
+    const value = String(text || '').replace(/\r\n/g, '\n');
     const marker = '\n\nУточнения заявителя:\n';
-    const index = (text || '').lastIndexOf(marker);
+    const index = value.indexOf(marker);
     if (index < 0) return '';
-    return `<section class="intake-context"><h4>Контекст для специалиста</h4><p>${escapeHTML(text.slice(index + marker.length))}</p></section>`;
+    const rows = value.slice(index + marker.length).split('\n').filter(line => line.trim()).map(line => {
+      const split = line.indexOf('?');
+      if (split < 0) return `<div class="intake-context-item"><dd>${escapeHTML(line)}</dd></div>`;
+      return `<div class="intake-context-item"><dt>${escapeHTML(line.slice(0, split + 1))}</dt><dd>${escapeHTML(line.slice(split + 1).trim())}</dd></div>`;
+    }).join('');
+    return `<section class="intake-context"><h4>Контекст для специалиста</h4><dl>${rows}</dl></section>`;
   }
 
   function prepareTicketRequest(email, text, details = {}, custom = {}) {
@@ -1132,7 +1144,7 @@
       )
       .join('')}</select><select data-field="priority" aria-label="Приоритет">${priorityCodes
       .map(item => `<option value="${item}" ${item === ticket.priority ? 'selected' : ''}>${priorities[item]}</option>`)
-      .join('')}</select></div>${piiBadge}<h3 class="ticket-summary">${escapeHTML(ticket.subject || ticket.extracted_summary || 'Без выделенной сути')}</h3><details class="original-request"><summary>Исходное обращение</summary><p class="ticket-raw">${escapeHTML(ticket.raw_text)}</p></details>${intakeContextMarkup(ticket.raw_text)}<div class="ticket-meta">${departmentTag(ticket.department)}${priorityTag(ticket.priority)}${channelTag(ticket.channel)}<span class="status ${statusClass(ticket.status)}">${escapeHTML(statusLabel(ticket.status))}</span></div>${ticket.rag_answer ? `<div class="rag-mini"><b>Предложенный регламент</b><br>${regulationMarkup(ticket.rag_answer)}</div>` : ''}${ticket.operator_reply ? `<div class="operator-reply existing"><b>Отправленный ответ</b><p>${escapeHTML(ticket.operator_reply)}</p></div>` : ''}<div class="work-status"><span data-work-time="${ticket.id}">Время пока не учитывается</span><button type="button" class="secondary-button" data-action="work-pause" hidden>Пауза</button></div><div class="operator-reply reply-composer"><label class="rag-check"><input type="checkbox" data-rag-toggle> Пополнить базу знаний этим решением</label><select data-rag-department aria-label="Категория регламента"><option value="General">Общее / Авто (без отдела)</option>${departmentCodes
+      .join('')}</select></div>${piiBadge}<h3 class="ticket-summary">${escapeHTML(ticket.subject || ticket.extracted_summary || 'Без выделенной сути')}</h3><details class="original-request"><summary>Исходное обращение</summary><p class="ticket-raw">${escapeHTML(originalRequestText(ticket.raw_text))}</p></details>${intakeContextMarkup(ticket.raw_text)}<div class="ticket-meta">${departmentTag(ticket.department)}${priorityTag(ticket.priority)}${channelTag(ticket.channel)}<span class="status ${statusClass(ticket.status)}">${escapeHTML(statusLabel(ticket.status))}</span></div>${ticket.rag_answer ? `<div class="rag-mini"><b>Предложенный регламент</b><br>${regulationMarkup(ticket.rag_answer)}</div>` : ''}${ticket.operator_reply ? `<div class="operator-reply existing"><b>Отправленный ответ</b><p>${escapeHTML(ticket.operator_reply)}</p></div>` : ''}<div class="work-status"><span data-work-time="${ticket.id}">Время пока не учитывается</span><button type="button" class="secondary-button" data-action="work-pause" hidden>Пауза</button></div><div class="operator-reply reply-composer"><label class="rag-check"><input type="checkbox" data-rag-toggle> Пополнить базу знаний этим решением</label><select data-rag-department aria-label="Категория регламента"><option value="General">Общее / Авто (без отдела)</option>${departmentCodes
       .filter(item => item !== 'General')
       .map(item => `<option value="${escapeHTML(item)}">${escapeHTML(departments[item] || item)}</option>`)
       .join('')}</select><label class="reply-label">Ответ сотруднику<textarea data-reply aria-label="Ответ сотруднику" placeholder="Напишите решение или ответ для сотрудника..." rows="4"></textarea></label><input class="rag-title" data-rag-title placeholder="Название регламента (необязательно)" hidden><select class="rag-ttl" data-rag-ttl hidden><option value="0">Бессрочно</option><option value="15">Демо-таймер: 15 секунд</option><option value="1800">На 30 минут</option><option value="7200">На 2 часа</option></select><input class="rag-keywords" data-rag-keywords placeholder="Ключевые слова через запятую" hidden><button type="button" class="reply-button" data-action="reply">Отправить</button></div><div class="ticket-bottom"><div class="ticket-controls"><button type="button" class="close" data-action="close" popovertarget="close-ticket-${scope}-${ticket.id}">Закрыть тикет</button><div id="close-ticket-${scope}-${ticket.id}" class="close-ticket-choice" popover><h3>Причина закрытия</h3><label>Выберите причину<select data-close-reason><option value="">Выберите…</option>${Object.entries(closureReasonLabels).filter(([key])=>key!=='unspecified').map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}</select></label><p class="field-help">Клик снаружи или Escape отменяет выбор.</p><button type="button" class="close" data-confirm-close>Закрыть тикет</button></div></div></div></article></details>`;
@@ -2019,7 +2031,7 @@
     }, 5000);
   }
 
-  window.FlowOpsSupport={can:permission=>!state.user?.permissions||state.user.permissions.includes(permission),closureReasons:()=>Object.entries(closureReasonLabels).filter(([id])=>id!=='unspecified'),departmentsChanged:applyDepartments,organizationChanged:c=>{
+  window.FlowOpsSupport={originalRequestText,can:permission=>!state.user?.permissions||state.user.permissions.includes(permission),closureReasons:()=>Object.entries(closureReasonLabels).filter(([id])=>id!=='unspecified'),departmentsChanged:applyDepartments,organizationChanged:c=>{
     if(c.name)$('#workspace-name-label').textContent=c.name;
     window.FlowOpsAnalytics?.setTimezone(c.timezone);
     if(Array.isArray(c.closure_reasons)){closureReasonLabels={unspecified:'Причина не указана',...Object.fromEntries(c.closure_reasons.map(x=>[x.id,x.label]))};}

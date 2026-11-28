@@ -254,3 +254,8 @@ body:not(.documentation-page)>.topbar,body:not(.documentation-page)>.site-footer
 .reply-input-wrap .attachment-clip { position: absolute; right: 10px; bottom: 12px; }
 
 .reply-composer .ticket-attachments { order: 4; margin: 0; }
+
+.intake-context dl { margin: 0; display: grid; gap: 14px; }
+.intake-context-item { display: grid; gap: 4px; }
+.intake-context dt { color: var(--muted); font-size: 12px; line-height: 1.5; }
+.intake-context dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }

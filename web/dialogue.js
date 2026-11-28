@@ -112,7 +112,8 @@
       if(!row){
         row=document.createElement('article');row.dataset.messageId=message.id;row.className=`dialogue-message dialogue-${message.role}`;
         const role={employee:'Сотрудник',assistant:'Помощник · ответ по регламенту',operator:'Специалист',system:'Статус'}[message.role]||'Сообщение';
-        const body=message.role==='assistant'?api().regulation(message.body):escape(message.body);
+        const visibleBody=message.role==='employee' ? (api().originalRequestText?.(message.body) ?? message.body) : message.body;
+        const body=message.role==='assistant'?api().regulation(visibleBody):escape(visibleBody);
         row.innerHTML=`<header><strong>${role}</strong><time datetime="${escape(message.created_at)}">${escape(new Date(message.created_at).toLocaleString('ru-RU'))}</time></header><div class="dialogue-body">${body}</div>`;
         if(!view.operator&&api().canRate()&&['assistant','operator'].includes(message.role)){
           const rating=document.createElement('details');rating.className='answer-rating';
