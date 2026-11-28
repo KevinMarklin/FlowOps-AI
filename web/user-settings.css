@@ -24,10 +24,22 @@
 [data-theme="dark"] #employee .result-panel{background:var(--card)}
 [data-theme="dark"] #employee .result-panel.empty,[data-theme="dark"] :is(.rag-box,.rag-mini,.next-action,.reply-composer,.support-reply,.operator-reply.existing,.auth-registration){background:#203b45!important;color:#e0edf7;border-color:#4b737e!important}
 [data-theme="dark"] :is(.original-request summary,.reply-composer>summary,.regulation-source,.demo-grid button b,.demo-grid button span,.search-field,.queue-search-row>label,.activation-details summary,.auth-registration>summary){color:#b7dde5!important}
-[data-theme="dark"] .auth-gate{background:#101e2a}.auth-required [data-theme="dark"]{background:#101e2a}
+[data-theme="dark"] .auth-gate,[data-theme="dark"] .auth-required,[data-theme="dark"] body.auth-required{background:#101e2a}
 [data-theme="dark"] :is(.auth-registration>form,.workspace-result,.auth-notice,.workspace-identification code,.widget-preview,.builder-hero,.style-grid,.variable-hints){background:#203441;color:var(--ink)}
 [data-theme="dark"] #employee .demo-grid button{color:var(--ink);border-color:var(--line)}[data-theme="dark"] #employee .demo-grid button:hover{background:#203c46}
 [data-theme="dark"] .tag.department{background:#284d55;color:#c0eeee}[data-theme="dark"] .channel{background:#2c4151;color:#dfedf5}
+[data-theme="dark"] .tag.priority-high{background:#421f28;color:#ffa6b3}[data-theme="dark"] .tag.priority-medium{background:#3d3114;color:#f6d06b}[data-theme="dark"] .tag.priority-low{background:#19352c;color:#8ce0bf}
+[data-theme="dark"] .status{background:#233849;color:#c7d9e6}[data-theme="dark"] .status-success{background:#17362e!important;color:#8ce3c3!important;border-color:#2f6c5a!important}[data-theme="dark"] .status-pending{background:#3b2f16!important;color:#f7d27a!important;border-color:#7a5c1d!important}
+[data-theme="dark"] .audit-entry{background:#132432;color:var(--ink);border:1px solid var(--line)}[data-theme="dark"] .audit-entry b{color:#75c9c5}[data-theme="dark"] .audit-entry time,[data-theme="dark"] .audit-entry small{color:var(--muted)}
+[data-theme="dark"] .auth-doc-links a{color:#7ed6dc}
+[data-theme="dark"] .danger-button{background:#3d1f28;color:#ffb3be;border-color:#8c4454}[data-theme="dark"] .danger-button:hover{background:#4e2531}
+[data-theme="dark"] .pii-badge{background:#17362e;color:#8ce3c3;border-color:#2f6c5a}
+[data-theme="dark"] .channel-status{background:#3b2f16;color:#f7d27a}[data-theme="dark"] .channel-status.configured{background:#17362e;color:#8ce3c3}
+[data-theme="dark"] .analytics-bar-track{background:#223848}[data-theme="dark"] .analytics-bar-track>span{background:#4db3be}
+[data-theme="dark"] .workspace-create{background:#203c46;color:#a7e4e2;border-color:#467882}[data-theme="dark"] .workspace-create:hover{background:#284b57}
+[data-theme="dark"] .smart-import-card,[data-theme="dark"] .imported-article{background:#132432;color:var(--ink);border-color:var(--line);border-left-color:#45b899}[data-theme="dark"] .smart-import-card pre{color:var(--ink);background:transparent}[data-theme="dark"] .smart-import-summary,[data-theme="dark"] .import-summary{color:#8ce3c3}
+[data-theme="dark"] .ticket-controls button:not(.close){background:#203c46;color:#c0eeee;border-color:#3d6570}
+[data-theme="dark"] .dashboard-widget-accent{background:#1a3740;border-color:#3f7680}
 [data-theme="dark"] #employee .result-actions .resolve{background:#75c9c5;color:#102a35;border-color:#75c9c5}[data-theme="dark"] #employee .result-actions .escalate{background:transparent;color:#bce4e8;border-color:#6e9ca6}
 [data-theme="dark"] .form-error{background:#412a32;color:#ffd2d8;border-color:#975b6b}
 @media(max-width:600px){.user-settings{padding:22px}.settings-heading{align-items:start}.settings-heading h2{font-size:19px}.settings-heading button{padding:8px 10px;font-size:12px}.user-menu-button{margin-left:auto}.topbar .logout-button{margin-left:0}}

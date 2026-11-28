@@ -6,10 +6,10 @@
  const types={kpi:'KPI',line:'Линейный график',bar:'Столбцы',pie:'Круговая диаграмма',distribution:'Распределение',heatmap:'Тепловая карта',funnel:'Ранжирование групп',table:'Сводная таблица',load:'Динамика нагрузки'};
  const dims={department:'Подразделения',day:'Дни',channel:'Каналы'};
  const measures={total:'Все',open:'Активные',closed:'Закрытые'};
- let dashboards=[],current=null,latest=null,session='',renderEpoch=0,loading=false,dragID='',previewController=null;
+ let dashboards=[],current=null,latest=null,latestComparison=null,session='',renderEpoch=0,loading=false,dragID='',previewController=null;
  const owner=()=>`${api()?.generation()}:${api()?.identity()}`;
- const widget=(type,metric,dimension='department')=>({id:crypto.randomUUID(),title:'',type,metric,dimension,measure:'total',width:type==='kpi'?1:2,height:1,filters:{}});
- function template(name){const widgets=name==='efficiency'?[widget('kpi','deflection'),widget('kpi','sla_compliance'),widget('kpi','active_hours'),widget('kpi','released_hours'),widget('line','total','day'),widget('bar','total')]:name==='quality'?[widget('kpi','satisfaction'),widget('kpi','first_contact_resolution'),widget('kpi','reopens'),widget('kpi','redirects'),widget('heatmap','total','day'),widget('table','total')]:[widget('kpi','total'),widget('kpi','active'),widget('kpi','closed'),widget('kpi','overdue'),widget('bar','total'),widget('line','total','day')];return {name:({efficiency:'Эффективность',quality:'Качество поддержки',overview:'Обзор обращений'})[name],shared:false,config:{filters:{},widgets}};}
+ const widget=(type,metric,dimension='department',width=type==='kpi'?1:2)=>({id:crypto.randomUUID(),title:'',type,metric,dimension,measure:'total',width,height:1,filters:{}});
+ function template(name){const widgets=name==='efficiency'?[widget('kpi','deflection'),widget('kpi','sla_compliance'),widget('kpi','active_hours'),widget('kpi','released_hours'),widget('line','total','day',2),widget('bar','total','department',2)]:name==='quality'?[widget('kpi','satisfaction'),widget('kpi','first_contact_resolution'),widget('kpi','reopens'),widget('kpi','redirects'),widget('heatmap','total','day',2),widget('table','total','department',2)]:[widget('kpi','deflection'),widget('kpi','total'),widget('kpi','released_hours'),widget('kpi','sla_compliance'),widget('kpi','first_response_median'),widget('kpi','satisfaction'),widget('bar','total','department',2),widget('line','total','day',4)];return {name:({efficiency:'Эффективность',quality:'Качество поддержки',overview:'Обзор обращений'})[name],shared:false,config:{filters:{},widgets}};}
  const options=(values,selected)=>Object.entries(values).map(([value,label])=>`<option value="${esc(value)}" ${value===selected?'selected':''}>${esc(label)}</option>`).join('');
  function updateList(){const selected=current?.id||'';$('#dashboard-list').innerHTML='<option value="">Несохранённый дашборд</option>'+dashboards.map(d=>`<option value="${esc(d.id)}" ${d.id===selected?'selected':''}>${esc(d.name)}${d.shared?' · общий':''}</option>`).join('');}
  function canEdit(){return !current?.id||current.owner_id===api()?.identity()||(current.shared&&api()?.role()==='admin');}
@@ -18,7 +18,7 @@
  }
  async function list(){const identity=owner();if(loading)return;loading=true;try{const items=await api().request('/api/analytics/dashboards');if(identity!==owner())return;dashboards=items;updateList();}catch(e){if(identity===owner())$('#dashboard-status').textContent=e.message;}finally{loading=false;}}
  function points(report,w){return (report['by_'+w.dimension]||[]).map(p=>({key:p.key,value:Number(p[w.measure])||0,total:p.total,open:p.open,closed:p.closed}));}
- function chart(report,w){if(w.type==='kpi')return `<strong class="dashboard-kpi">${esc(A().format(report.metrics[w.metric]))}</strong><p class="muted">n=${report.metrics[w.metric]?.sample_size||0}</p>`;let p=points(report,w);if(!p.length||p.every(x=>!x.value))return '<p class="muted">Нет данных для диаграммы.</p>';
+ function chart(report,w,comparison){if(w.type==='kpi'){const m=report.metrics[w.metric];const prev=comparison?.metrics?.[w.metric];return `<strong class="dashboard-kpi">${esc(A().format(m))}</strong><p class="muted">n=${Number(m?.sample_size)||0}</p>${prev?`<p class="muted">Пред. период: ${esc(A().format(prev))}</p>`:''}`;}let p=points(report,w);if(!p.length||p.every(x=>!x.value))return '<p class="muted">Нет данных для диаграммы.</p>';
   if(w.type==='table')return '<div class="table-wrap"><table class="keys-table"><thead><tr><th>Группа</th><th>Все</th><th>Активные</th><th>Закрытые</th></tr></thead><tbody>'+p.map(x=>`<tr><th>${esc(x.key)}</th><td>${x.total}</td><td>${x.open}</td><td>${x.closed}</td></tr>`).join('')+'</tbody></table></div>';
   if(w.type==='heatmap'){const max=Math.max(1,...p.map(x=>x.total));return '<div class="dashboard-heatmap"><span>Группа</span><span>Все</span><span>Активные</span><span>Закрытые</span>'+p.map(x=>`<span>${esc(x.key)}</span>`+['total','open','closed'].map(k=>`<span style="background:rgba(20,125,146,${.1+.65*x[k]/max})">${x[k]}</span>`).join('')).join('')+'</div>';}
   if(w.type==='distribution'){const max=Math.max(...p.map(x=>x.value)),size=Math.max(1,Math.ceil(max/5));p=Array.from({length:5},(_,i)=>({key:`${i*size}–${i===4?Math.max(max,(i+1)*size):(i+1)*size-1}`,value:p.filter(x=>x.value>=i*size&&(i===4||x.value<(i+1)*size)).length}));}
@@ -32,28 +32,29 @@
   if(!latest||!current)return;
   previewController?.abort();previewController=new AbortController();
   const signal=previewController.signal,version=++renderEpoch,identity=owner(),widgets=structuredClone(current.config.widgets);
-  $('#dashboard-canvas').innerHTML=widgets.map(w=>`<section class="panel dashboard-widget" draggable="true" data-preview-widget="${esc(w.id)}" style="--widget-width:${w.width};--widget-height:${w.height}"><h3>${esc(w.title||(w.type==='kpi'?A().names[w.metric]:dims[w.dimension]))}</h3><div data-widget-content>Расчёт…</div></section>`).join('');
+  $('#dashboard-canvas').innerHTML=widgets.map(w=>{const spanW=Math.min(4,Math.max(1,Number(w.width)||1)),spanH=Math.min(4,Math.max(1,Number(w.height)||1));const isAccent=w.type==='kpi'&&w.metric==='deflection';return `<section class="panel dashboard-widget${isAccent?' dashboard-widget-accent':''}" draggable="true" data-preview-widget="${esc(w.id)}" style="--widget-width:${spanW};--widget-height:${spanH}"><h3>${esc(w.title||(w.type==='kpi'?A().names[w.metric]:dims[w.dimension]))}</h3><div data-widget-content>Расчёт…</div></section>`;}).join('');
   const cache=new Map();let cursor=0;
   async function worker(){while(cursor<widgets.length&&!signal.aborted){const w=widgets[cursor++];try{
-   let data=latest;
+   let data=latest,comp=latestComparison;
    if(Object.values(w.filters||{}).some(Boolean)){
+    comp=null;
     const filters={...A().params(),...Object.fromEntries(Object.entries(w.filters).filter(([,v])=>v!==''))};const key=new URLSearchParams(filters).toString();
     if(!cache.has(key))cache.set(key,api().request('/api/analytics/explore?'+key,{signal}));data=await cache.get(key);
    }
    if(version!==renderEpoch||identity!==owner()||signal.aborted)return;
-   const target=[...document.querySelectorAll('[data-preview-widget]')].find(el=>el.dataset.previewWidget===w.id)?.querySelector('[data-widget-content]');if(target)target.innerHTML=chart(data,w);
+   const target=[...document.querySelectorAll('[data-preview-widget]')].find(el=>el.dataset.previewWidget===w.id)?.querySelector('[data-widget-content]');if(target)target.innerHTML=chart(data,w,comp);
   }catch(e){if(version===renderEpoch&&identity===owner()&&!signal.aborted){const target=[...document.querySelectorAll('[data-preview-widget]')].find(el=>el.dataset.previewWidget===w.id)?.querySelector('[data-widget-content]');if(target)target.textContent=e.message;}}}}
   await Promise.all(Array.from({length:Math.min(3,widgets.length)},worker));
  }
 
- function onReport(report){latest=report;if(session!==owner()){session=owner();dashboards=[];current=template('overview');editor();list();}preview();}
+ function onReport(report,comparison=null){latest=report;latestComparison=comparison;if(session!==owner()){session=owner();dashboards=[];current=template('overview');editor();list();}preview();}
  async function save(copy){if(!current)return;const target=current,snapshot=JSON.stringify(current.config),savedName=$('#dashboard-name').value,savedShared=$('#dashboard-shared').checked,identity=owner(),button=$('#dashboard-save');button.disabled=true;try{const body={...current,name:$('#dashboard-name').value,shared:copy&&api()?.role()!=='admin'?false:$('#dashboard-shared').checked,config:{...current.config,filters:A().params()}};const path=copy||!current.id?'/api/analytics/dashboards':'/api/analytics/dashboards/'+current.id;const saved=await api().request(path,{method:copy||!current.id?'POST':'PUT',body:JSON.stringify(body)});if(identity!==owner()||current!==target)return;
  const changed=JSON.stringify(current.config)!==snapshot||$('#dashboard-name').value!==savedName||$('#dashboard-shared').checked!==savedShared;
  if(changed){current.id=saved.id;current.revision=saved.revision;current.owner_id=saved.owner_id;await list();$('#dashboard-status').textContent='Сохранено. Новые правки ещё не отправлены';return;}
  current=saved;await list();if(current!==saved)return;editor();$('#dashboard-status').textContent='Дашборд сохранён';}catch(e){if(identity===owner())$('#dashboard-status').textContent=e.message;}finally{if(identity===owner())button.disabled=!canEdit();}}
- function clear(){previewController?.abort();renderEpoch++;session='';current=null;latest=null;dashboards=[];loading=false;$('#dashboard-canvas')?.replaceChildren();$('#dashboard-widget-editor')?.replaceChildren();if($('#dashboard-status'))$('#dashboard-status').textContent='';if($('#dashboard-list'))$('#dashboard-list').replaceChildren();}
+ function clear(){previewController?.abort();renderEpoch++;session='';current=null;latest=null;latestComparison=null;dashboards=[];loading=false;$('#dashboard-canvas')?.replaceChildren();$('#dashboard-widget-editor')?.replaceChildren();if($('#dashboard-status'))$('#dashboard-status').textContent='';if($('#dashboard-list'))$('#dashboard-list').replaceChildren();}
  function init(){
-  $('#dashboard-list').addEventListener('change',()=>{current=structuredClone(dashboards.find(x=>x.id===$('#dashboard-list').value)||template('overview'));editor();A().applyFilters(current.config.filters||{});preview();});
+  $('#dashboard-list').addEventListener('change',()=>{current=structuredClone(dashboards.find(x=>x.id===$('#dashboard-list').value)||template('overview'));editor();const filtersChanged=A().applyFilters(current.config.filters||{});if(!filtersChanged)preview();});
   $('#dashboard-template').addEventListener('change',()=>{current=template($('#dashboard-template').value);updateList();editor();preview();});
   $('#dashboard-save').addEventListener('click',()=>save(false));$('#dashboard-copy').addEventListener('click',()=>save(true));
   $('#dashboard-confirm-delete').addEventListener('click',async()=>{if(!current?.id)return;const identity=owner();try{await api().request('/api/analytics/dashboards/'+current.id,{method:'DELETE',body:JSON.stringify({revision:current.revision})});if(identity!==owner())return;$('#dashboard-delete-choice').hidePopover();current=template('overview');await list();editor();preview();}catch(e){if(identity===owner())$('#dashboard-status').textContent=e.message;}});
