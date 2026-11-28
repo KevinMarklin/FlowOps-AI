@@ -242,3 +242,15 @@ body:not(.documentation-page)>.topbar,body:not(.documentation-page)>.site-footer
 #ai-quality-list label:has(input[type="checkbox"]) { display: flex; align-items: center; }
 #ai-quality-list input[type="checkbox"] { width: auto; }
 #ai-quality-list textarea { resize: vertical; max-height: 320px; overflow: auto; }
+
+.ticket-attachments { min-width: 0; margin: 8px 0; }
+.attachment-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.attachment-clip { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 8px; }
+.ticket-attachments [data-files] { padding-left: 20px; overflow-wrap: anywhere; }
+.ticket-attachments [data-status]:empty { display: none; }
+
+.reply-input-wrap { position: relative; display: block; }
+.reply-input-wrap textarea { padding-right: 54px; padding-bottom: 48px; }
+.reply-input-wrap .attachment-clip { position: absolute; right: 10px; bottom: 12px; }
+
+.reply-composer .ticket-attachments { order: 4; margin: 0; }

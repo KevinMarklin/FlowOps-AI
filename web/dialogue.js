@@ -55,7 +55,7 @@
     if(view.id!==id){
       if(view.id)view.drafts.set(view.id,root.querySelector('[data-dialogue-form] textarea').value);
       view.id=id;view.version++;view.messages.clear();view.loading=false;view.sending=false;view.readCursor=-1;
-      root.querySelector('[data-dialogue-form] button').disabled=false;
+      root.querySelector('[data-dialogue-form] button[type="submit"]').disabled=false;
       root.querySelectorAll('[data-dialogue-decision]').forEach(button=>button.disabled=false);
       root.querySelector('[data-dialogue-messages]').replaceChildren();
       root.querySelector('textarea').value=view.drafts.get(id)||'';
@@ -132,7 +132,7 @@
     const input=view.root.querySelector('[data-dialogue-form] textarea'), body=input.value.trim();if(!body)return;
     const version=view.version,generation=api().generation(),identity=api().identity(),id=view.id;
     let request=view.pending.get(id);if(request?.body!==body){request={body,client_message_id:key()};view.pending.set(id,request);}
-    view.sending=true;view.root.querySelector('[data-dialogue-form] button').disabled=true;error(view,'');
+    view.sending=true;view.root.querySelector('[data-dialogue-form] button[type="submit"]').disabled=true;error(view,'');
     try{
       const data=await api().request(`/api/tickets/${id}/messages`,{method:'POST',body:JSON.stringify(request)});
       if(!current(view,version,generation,identity))return;
@@ -140,7 +140,7 @@
       data.messages.forEach(message=>view.messages.set(message.id,message));render(view,data);
       api().notify('Сообщение сохранено');
     }catch(err){if(current(view,version,generation,identity))error(view,`${err.message} Текст сохранён — повторите отправку.`);}
-    finally{if(current(view,version,generation,identity)){view.sending=false;view.root.querySelector('[data-dialogue-form] button').disabled=false;}}
+    finally{if(current(view,version,generation,identity)){view.sending=false;view.root.querySelector('[data-dialogue-form] button[type="submit"]').disabled=false;}}
   }
 
   async function decision(view,button){
