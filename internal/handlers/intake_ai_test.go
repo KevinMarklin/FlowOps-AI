@@ -180,3 +180,23 @@ func TestInformationQuestionsDoNotTriggerIncidentInterview(t *testing.T) {
 		}
 	}
 }
+
+func TestRoutineServiceRequestDoesNotBecomeIncidentInterview(t *testing.T) {
+	h := &TicketsHandler{structuredGenerator: func(context.Context, string, string) (string, bool, error) {
+		return `{"ready":false,"fields":[{"key":"symptom","label":"Что происходит при получении документа?","hint":"Текст ошибки или наблюдаемое поведение"}]}`, true, nil
+	}}
+	for _, text := range []string{"Хочу получить выписку трудовой книжки", "Нужна справка с места работы", "Прошу копию приказа", "Нужно оформить отпуск", "Выписка из трудовой книжки"} {
+		plan := h.IntakePlan(context.Background(), text, intake.Details{})
+		if !plan.Ready || len(plan.Fields) != 0 {
+			t.Errorf("routine request became incident: %q %+v", text, plan)
+		}
+	}
+}
+
+func TestRoutineServiceRequestPreservesReportedFailures(t *testing.T) {
+	for _, text := range []string{"Не могу получить выписку: ошибка 500", "Хочу получить справку, но сайт не открывается", "Мне отказали в выдаче справки", "Документ не пришёл"} {
+		if routineServiceIntake(text) {
+			t.Errorf("failure hidden: %s", text)
+		}
+	}
+}
