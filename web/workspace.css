@@ -233,3 +233,12 @@ body:not(.documentation-page)>.topbar,body:not(.documentation-page)>.site-footer
 @media(max-width:600px){.view :is(input:not([type=checkbox]):not([type=radio]),textarea,select){font-size:16px}}
 
 .token-field button{display:grid;place-items:center;width:44px;height:44px;top:1px;right:1px}.token-field button svg{display:block;pointer-events:none}
+
+/* Feedback review uses the existing settings surface and wraps long examples. */
+#ai-quality { margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--line); }
+#ai-quality-list .panel { margin-top: 16px; min-width: 0; overflow-wrap: anywhere; }
+#ai-quality-list form { display: grid; gap: 16px; margin-top: 20px; }
+#ai-quality-list label { display: grid; gap: 8px; }
+#ai-quality-list label:has(input[type="checkbox"]) { display: flex; align-items: center; }
+#ai-quality-list input[type="checkbox"] { width: auto; }
+#ai-quality-list textarea { resize: vertical; max-height: 320px; overflow: auto; }

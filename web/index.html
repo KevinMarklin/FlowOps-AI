@@ -8,7 +8,7 @@
   <script src="/theme.js?v=1"></script>
   <link rel="stylesheet" href="/styles.css?v=7">
   <link rel="stylesheet" href="/overrides.css?v=7">
-  <link rel="stylesheet" href="/workspace.css?v=21">
+  <link rel="stylesheet" href="/workspace.css?v=22">
   <link rel="stylesheet" href="/workflow.css?v=5">
   <link rel="stylesheet" href="/user-settings.css?v=pilot-1">
   <link rel="stylesheet" href="/university.css?v=2">
@@ -130,6 +130,12 @@
           <section class="panel builder-block" data-settings-section="preview"><div class="builder-block-title"><div><h2>Проверка ответа</h2><p>Посмотрите ответ без создания обращения и отправки в канал.</p></div></div>
             <div class="preview-controls"><label for="sandbox-message">Тестовый вопрос клиента</label><textarea id="sandbox-message" rows="4" placeholder="Например: Не могу подключиться к VPN, ошибка 809"></textarea><div class="sandbox-toolbar"><label>Канал<select id="sandbox-channel"><option value="telegram">Telegram</option><option value="max">MAX</option><option value="email">Email</option></select></label><button id="sandbox-run" type="button" class="primary-button"><span>Проверить ответ</span></button></div></div>
             <div class="sandbox-result"><div class="sandbox-meta" id="sandbox-meta">Введите вопрос для тестового прогона.</div><pre id="sandbox-text-preview" hidden></pre><iframe id="sandbox-email-preview" title="Предпросмотр письма FlowOps" sandbox="" hidden></iframe></div>
+            <section id="ai-quality" data-admin-only hidden aria-labelledby="ai-quality-title">
+              <h2 id="ai-quality-title">Улучшение ответов по обратной связи</h2>
+              <p>Оценка — сигнал для проверки. Подтвердите причину и составьте обезличенный пример. Сохранение разбора не меняет модель или регламенты.</p>
+              <div class="analytics-actions"><button id="ai-quality-load" class="secondary-button" type="button">Разобрать оценки ИИ</button><button id="ai-quality-export" class="secondary-button" type="button">Скачать проверочные примеры</button></div>
+              <p id="ai-quality-status" role="status"></p><div id="ai-quality-list"></div>
+            </section>
           </section>
           <section class="panel builder-block" data-settings-section="widget">
             <div class="builder-block-title"><div><h2>Виджет сайта</h2><p>Настройте внешний вид чата и подключите его к сайту.</p></div></div>
@@ -238,5 +244,6 @@
 <script src="/knowledge-lifecycle.js?v=operations-1"></script>
 <script src="/copilot.js?v=2"></script><script src="/structure.js?v=1"></script><script src="/ticket-fields.js?v=1"></script><script src="/intake-custom-fields.js?v=1"></script><script src="/governance.js?v=1"></script><script src="/sla-notifications.js?v=1"></script>
 <script src="/operations.js?v=1"></script><script src="/one-c.js?v=1"></script>
+<script src="/ai-quality.js?v=1"></script>
 </body>
 </html>

@@ -65,6 +65,7 @@
  window.FlowOpsGovernance?.clear();
  window.FlowOpsOperations?.clear();
  window.FlowOpsOneC?.clear();
+ window.FlowOpsAIQuality?.clear();
  window.FlowOpsNotifications?.clear();
  window.FlowOpsIntakeFields?.clear();
     window.FlowOpsAnalytics?.clear();
