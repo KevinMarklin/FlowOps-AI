@@ -21,12 +21,76 @@ import (
 // Cache only validated plans, keyed by tenant and a digest of context, never raw
 // requester text. A bounded lifetime keeps repeated preview/bot checks stable.
 type clarificationCache struct {
-	mu    sync.Mutex
-	items map[[32]byte]clarificationCacheEntry
+	mu       sync.Mutex
+	items    map[[32]byte]clarificationCacheEntry
+	previews map[[32]byte]previewCacheEntry
 }
 type clarificationCacheEntry struct {
 	plan    intake.Plan
 	expires time.Time
+}
+type previewCacheEntry struct {
+	keys    []string
+	expires time.Time
+}
+
+func previewCacheKey(ctx context.Context, message string) [32]byte {
+	raw, _ := json.Marshal(struct{ Tenant, Person, Message string }{
+		security.TenantID(ctx), principalID(ctx), strings.TrimSpace(message),
+	})
+	return sha256.Sum256(raw)
+}
+
+func (c *clarificationCache) recordPreview(ctx context.Context, message string, fields []intake.Field) {
+	if len(fields) == 0 {
+		return
+	}
+	keys := make([]string, 0, len(fields))
+	for _, f := range fields {
+		if strings.TrimSpace(f.Key) != "" {
+			keys = append(keys, f.Key)
+		}
+	}
+	if len(keys) == 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.previews == nil {
+		c.previews = make(map[[32]byte]previewCacheEntry)
+	}
+	now := time.Now()
+	for k, entry := range c.previews {
+		if now.After(entry.expires) {
+			delete(c.previews, k)
+		}
+	}
+	if len(c.previews) >= 512 {
+		for k := range c.previews {
+			delete(c.previews, k)
+			break
+		}
+	}
+	c.previews[previewCacheKey(ctx, message)] = previewCacheEntry{keys: keys, expires: now.Add(15 * time.Minute)}
+}
+
+func (c *clarificationCache) answeredPreview(ctx context.Context, message string, details intake.Details) bool {
+	c.mu.Lock()
+	entry, ok := c.previews[previewCacheKey(ctx, message)]
+	if ok && time.Now().After(entry.expires) {
+		delete(c.previews, previewCacheKey(ctx, message))
+		ok = false
+	}
+	c.mu.Unlock()
+	if !ok || len(entry.keys) == 0 {
+		return false
+	}
+	for _, key := range entry.keys {
+		if strings.TrimSpace(intake.Value(details, key)) == "" {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *clarificationCache) get(key [32]byte) (intake.Plan, bool) {

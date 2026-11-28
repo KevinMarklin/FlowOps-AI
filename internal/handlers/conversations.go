@@ -34,7 +34,11 @@ func webDialogueActor(ctx context.Context) dialogueActor {
 
 func (h *TicketsHandler) lockDialogue(ctx context.Context, tx pgx.Tx, id int, actor dialogueActor) (models.Ticket, error) {
 	var t models.Ticket
-	err := tx.QueryRow(ctx, `SELECT id,raw_text,department,priority,extracted_summary,rag_answer,operator_reply,status,created_at,COALESCE(channel,'web'),COALESCE(user_email,''),COALESCE(callback_url,'') FROM tickets WHERE tenant_id=$1 AND id=$2 AND ($3 OR ($4<>'' AND requester_id=$4) OR ($4='' AND $5<>'' AND requester_id='' AND channel='bot' AND user_email=$5)) FOR UPDATE`, security.TenantID(ctx), id, actor.operator, actor.id, actor.sender).Scan(&t.ID, &t.RawText, &t.Department, &t.Priority, &t.ExtractedSummary, &t.RAGAnswer, &t.OperatorReply, &t.Status, &t.CreatedAt, &t.Channel, &t.UserEmail, &t.CallbackURL)
+	var traceRaw []byte
+	err := tx.QueryRow(ctx, `SELECT id,raw_text,department,priority,extracted_summary,rag_answer,operator_reply,status,created_at,COALESCE(channel,'web'),COALESCE(user_email,''),COALESCE(callback_url,''),ai_trace FROM tickets WHERE tenant_id=$1 AND id=$2 AND ($3 OR ($4<>'' AND requester_id=$4) OR ($4='' AND $5<>'' AND requester_id='' AND ((channel='bot' AND user_email=$5) OR (channel='email' AND LOWER(user_email)=LOWER($5))))) FOR UPDATE`, security.TenantID(ctx), id, actor.operator, actor.id, actor.sender).Scan(&t.ID, &t.RawText, &t.Department, &t.Priority, &t.ExtractedSummary, &t.RAGAnswer, &t.OperatorReply, &t.Status, &t.CreatedAt, &t.Channel, &t.UserEmail, &t.CallbackURL, &traceRaw)
+	if len(traceRaw) > 0 {
+		t.AITrace = json.RawMessage(traceRaw)
+	}
 	return t, err
 }
 
@@ -138,7 +142,9 @@ func (h *TicketsHandler) Messages(w http.ResponseWriter, r *http.Request) {
 			writeDialogueError(w, err)
 			return
 		}
-		writeJSON(w, 200, map[string]any{"ticket_id": id, "status": t.Status, "messages": t.Messages, "can_reply": !dialogueClosed(t.Status), "has_older": len(t.Messages) == 100})
+		ticketView := t
+		ticketView.Messages = nil
+		writeJSON(w, 200, map[string]any{"ticket_id": id, "status": t.Status, "messages": t.Messages, "ticket": ticketView, "can_reply": !dialogueClosed(t.Status), "has_older": len(t.Messages) == 100})
 		return
 	}
 	var input struct {
@@ -158,7 +164,9 @@ func (h *TicketsHandler) Messages(w http.ResponseWriter, r *http.Request) {
 		writeDialogueError(w, err)
 		return
 	}
-	writeJSON(w, 201, map[string]any{"ticket_id": id, "status": t.Status, "messages": t.Messages, "can_reply": !dialogueClosed(t.Status), "has_older": len(t.Messages) == 100})
+	ticketView := t
+	ticketView.Messages = nil
+	writeJSON(w, 201, map[string]any{"ticket_id": id, "status": t.Status, "messages": t.Messages, "ticket": ticketView, "can_reply": !dialogueClosed(t.Status), "has_older": len(t.Messages) == 100})
 }
 
 func decodeDialogue(w http.ResponseWriter, r *http.Request, value any) bool {
@@ -195,6 +203,7 @@ func (h *TicketsHandler) appendDialogue(ctx context.Context, id int, a dialogueA
 	// Model/configuration calls happen before taking the write lock. A later
 	// operator reply or closure is checked again inside the transaction.
 	var preparedAnswer *string
+	var preparedTrace []byte
 	preparedQuestion := false
 	var observedMessageID int64
 	source := "message:" + requestHash([]byte(actorKey(a)+":"+key))
@@ -218,7 +227,13 @@ func (h *TicketsHandler) appendDialogue(ctx context.Context, id int, a dialogueA
 			observedMessageID = previous.Messages[len(previous.Messages)-1].ID
 		}
 		if !dialogueClosed(previous.Status) && previous.Status != "assigned_to_operator" && previous.OperatorReply == nil {
-			preparedAnswer, preparedQuestion = h.prepareDialogueAnswer(ctx, previous, body)
+			var traceObj any
+			preparedAnswer, preparedQuestion, traceObj = h.prepareDialogueAnswer(ctx, previous, body)
+			if traceObj != nil {
+				if raw, mErr := json.Marshal(traceObj); mErr == nil && string(raw) != "null" {
+					preparedTrace = raw
+				}
+			}
 		}
 	}
 
@@ -304,8 +319,11 @@ func (h *TicketsHandler) appendDialogue(ctx context.Context, id int, a dialogueA
 		} else {
 			t.Status = "assigned_to_operator"
 		}
-		if _, err = tx.Exec(ctx, `UPDATE tickets SET status=$3,rag_answer=$4 WHERE tenant_id=$1 AND id=$2`, security.TenantID(ctx), id, t.Status, t.RAGAnswer); err != nil {
+		if _, err = tx.Exec(ctx, `UPDATE tickets SET status=$3,rag_answer=$4,ai_trace=COALESCE($5::jsonb,ai_trace) WHERE tenant_id=$1 AND id=$2`, security.TenantID(ctx), id, t.Status, t.RAGAnswer, preparedTrace); err != nil {
 			return t, err
+		}
+		if len(preparedTrace) > 0 {
+			t.AITrace = json.RawMessage(preparedTrace)
 		}
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO audit_logs(tenant_id,event_type,actor,ticket_id,details) VALUES($1,'TICKET_MESSAGE',$2,$3,$4)`, security.TenantID(ctx), actorKey(a), id, role); err != nil {

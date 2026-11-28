@@ -86,6 +86,9 @@
 
 | Метод | Путь | Назначение |
 |---|---|---|
+| GET | `/api/health` | Проверка доступности сервиса и БД |
+| GET | `/api/v1/demo/accounts` | Список демонстрационных учётных записей (при `FLOWOPS_DEMO_MODE=true`) |
+| POST | `/api/v1/demo/switch` | Переключение демонстрационной роли (при `FLOWOPS_DEMO_MODE=true`) |
 | GET | `/api/v1/profile/bots` | Личные привязки ботов |
 | POST | `/api/v1/profile/bots/{channel}` | Личные привязки ботов |
 | DELETE | `/api/v1/profile/bots/{channel}` | Личные привязки ботов |
@@ -113,6 +116,7 @@
 | GET | `/api/tickets` | Создание, список и карточка |
 | GET | `/api/v1/notifications/sla` | Уведомления SLA |
 | GET | `/api/tickets/{id}` | Создание, список и карточка |
+| GET | `/api/tickets/{id}/onec-context` | Контекст сотрудника из 1С для карточки тикета |
 | GET | `/api/tickets/{id}/fields` | Поля тикета |
 | PUT | `/api/tickets/{id}/fields` | Поля тикета |
 | GET | `/api/tickets/{id}/attachments` | Файлы тикета |
@@ -141,6 +145,7 @@
 | POST | `/api/v1/integrations/1c/check` | Подключение и чтение 1С |
 | GET | `/api/v1/integrations/1c/data` | Подключение и чтение 1С |
 | POST | `/api/tickets/{id}/feedback` | Совместимая обратная связь |
+| OPTIONS | `/api/tickets/{id}/feedback` | CORS preflight для обратной связи |
 | POST | `/api/tickets/{id}/reply` | Ответ специалиста |
 | GET | `/api/tickets/{id}/messages` | Диалог тикета |
 | POST | `/api/tickets/{id}/messages` | Диалог тикета |

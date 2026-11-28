@@ -81,12 +81,23 @@ func (a *Analyzer) applyAIPolicy(ctx context.Context, r Result) Result {
 	return r
 }
 
-// acquireGovernedSlot reserves daily usage only after local capacity is available.
+// acquireGovernedSlot reserves daily usage only after local capacity is available,
+// and consumes global budget only after tenant quota approves the call.
 func (a *Analyzer) acquireGovernedSlot(ctx context.Context) bool {
-	if !a.acquireModelSlot() {
+	select {
+	case a.llmSlots <- struct{}{}:
+	default:
+		return false
+	}
+	if !a.hasGlobalBudget() {
+		<-a.llmSlots
 		return false
 	}
 	if !a.permitGeneration(ctx) {
+		<-a.llmSlots
+		return false
+	}
+	if !a.consumeGlobalBudget() {
 		<-a.llmSlots
 		return false
 	}

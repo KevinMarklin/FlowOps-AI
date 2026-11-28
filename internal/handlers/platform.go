@@ -43,19 +43,21 @@ func (h *IntegrationsHandler) OrganizationConfig(w http.ResponseWriter, r *http.
 		writeError(w, 503, "Не удалось проверить настройки")
 		return
 	}
-	if !reflect.DeepEqual(c.AI, previous.AI) && !security.HasPermission(p, "ai_configure") {
+	normCurrent := normalizePlatformConfig(c)
+	normPrev := normalizePlatformConfig(previous)
+	if !reflect.DeepEqual(normCurrent.AI, normPrev.AI) && !security.HasPermission(p, "ai_configure") {
 		writeError(w, 403, "Нет права на настройку ИИ")
 		return
 	}
-	if !reflect.DeepEqual(c.Process, previous.Process) && !security.HasPermission(p, "automation_manage") {
+	if !reflect.DeepEqual(normCurrent.Process, normPrev.Process) && !security.HasPermission(p, "automation_manage") {
 		writeError(w, 403, "Нет права на настройку автоматизации")
 		return
 	}
-	general := c
-	general.AI = previous.AI
-	general.Process = previous.Process
-	general.Revision = previous.Revision
-	if !reflect.DeepEqual(general, previous) && !security.HasPermission(p, "settings_manage") {
+	general := normCurrent
+	general.AI = normPrev.AI
+	general.Process = normPrev.Process
+	general.Revision = normPrev.Revision
+	if !reflect.DeepEqual(general, normPrev) && !security.HasPermission(p, "settings_manage") {
 		writeError(w, 403, "Нет права на настройки организации")
 		return
 	}
@@ -116,6 +118,77 @@ func (h *IntegrationsHandler) OrganizationPublic(w http.ResponseWriter, r *http.
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]any{"name": c.Name, "description": c.Description, "industry": c.Industry, "timezone": c.Timezone, "contact_email": c.ContactEmail, "closure_reasons": c.ClosureReasons})
+}
+
+func normalizePlatformConfig(in settings.PlatformConfig) settings.PlatformConfig {
+	out := in
+	if len(out.Calendar.Days) == 0 {
+		out.Calendar.Days = []int{}
+	}
+	if len(out.Calendar.Holidays) == 0 {
+		out.Calendar.Holidays = []string{}
+	}
+	if len(out.Economics.DepartmentRates) == 0 {
+		out.Economics.DepartmentRates = map[string]float64{}
+	}
+	if len(out.ClosureReasons) == 0 {
+		out.ClosureReasons = []settings.Choice{}
+	}
+	if len(out.AI.Sources) == 0 {
+		out.AI.Sources = []string{}
+	}
+	if out.AI.ClarificationLimit == 0 && !out.AI.ClarificationLimitSet {
+		out.AI.ClarificationLimitSet = false
+	}
+	if len(out.Process.PauseStatuses) == 0 {
+		out.Process.PauseStatuses = []string{}
+	}
+	if len(out.Process.Escalations) == 0 {
+		out.Process.Escalations = []settings.EscalationLevel{}
+	}
+	if len(out.Process.Routing) == 0 {
+		out.Process.Routing = []settings.RoutingRule{}
+	} else {
+		routing := make([]settings.RoutingRule, len(out.Process.Routing))
+		copy(routing, out.Process.Routing)
+		for i := range routing {
+			if len(routing[i].Match) == 0 {
+				routing[i].Match = map[string]string{}
+			}
+		}
+		out.Process.Routing = routing
+	}
+	if len(out.Process.SLA) == 0 {
+		out.Process.SLA = []settings.ScopedSLA{}
+	} else {
+		slas := make([]settings.ScopedSLA, len(out.Process.SLA))
+		copy(slas, out.Process.SLA)
+		for i := range slas {
+			if len(slas[i].Match) == 0 {
+				slas[i].Match = map[string]string{}
+			}
+			if slas[i].Calendar != nil {
+				cal := *slas[i].Calendar
+				if len(cal.Days) == 0 {
+					cal.Days = []int{}
+				}
+				if len(cal.Holidays) == 0 {
+					cal.Holidays = []string{}
+				}
+				slas[i].Calendar = &cal
+			}
+			if slas[i].PauseStatuses != nil && len(*slas[i].PauseStatuses) == 0 {
+				empty := []string{}
+				slas[i].PauseStatuses = &empty
+			}
+			if slas[i].Escalations != nil && len(*slas[i].Escalations) == 0 {
+				empty := []settings.EscalationLevel{}
+				slas[i].Escalations = &empty
+			}
+		}
+		out.Process.SLA = slas
+	}
+	return out
 }
 
 func (h *TicketsHandler) validClosureReason(ctx context.Context, id string) bool {

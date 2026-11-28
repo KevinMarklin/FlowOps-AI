@@ -307,6 +307,7 @@ func (h *IntegrationsHandler) ChannelSettings(w http.ResponseWriter, r *http.Req
 		values := map[string]string{}
 		if len(raw) > 0 {
 			_ = json.Unmarshal(raw, &values)
+			values = security.OpenChannelConfig(security.TenantID(r.Context()), values)
 		}
 		configured := map[string]bool{}
 		for _, key := range []string{"telegram_token", "max_token", "mail_user", "mail_imap_host", "mail_smtp_host"} {
@@ -337,7 +338,7 @@ func (h *IntegrationsHandler) ChannelSettings(w http.ResponseWriter, r *http.Req
 		return
 	}
 	for key, value := range values {
-		if key != "telegram_token" && key != "max_token" && key != "mail_imap_host" && key != "mail_smtp_host" && key != "mail_user" && key != "mail_password" || len(value) > 4096 {
+		if key != "telegram_token" && key != "max_token" && key != "mail_imap_host" && key != "mail_smtp_host" && key != "mail_user" && key != "mail_password" || len(value) > 4096 || strings.ContainsAny(value, "\r\n\x00") {
 			writeError(w, 400, "invalid channel configuration")
 			return
 		}
@@ -383,7 +384,12 @@ func (h *IntegrationsHandler) ChannelSettings(w http.ResponseWriter, r *http.Req
 			return
 		}
 	}
-	if _, err = tx.Exec(r.Context(), `INSERT INTO app_settings(tenant_id,id,channel_config,channel_metadata) VALUES($1,TRUE,$2::jsonb,$3::jsonb) ON CONFLICT (tenant_id,id) DO UPDATE SET channel_config=app_settings.channel_config || EXCLUDED.channel_config,channel_metadata=jsonb_set(app_settings.channel_metadata,ARRAY[$4],COALESCE(app_settings.channel_metadata->$4,'{}'::jsonb)||$5::jsonb,TRUE)`, tenant, mustJSON(values), `{}`, channel, mustJSON(metadata)); err != nil {
+	sealedValues, sealErr := security.SealChannelConfig(tenant, values)
+	if sealErr != nil {
+		writeError(w, 500, "failed to protect channel credentials")
+		return
+	}
+	if _, err = tx.Exec(r.Context(), `INSERT INTO app_settings(tenant_id,id,channel_config,channel_metadata) VALUES($1,TRUE,$2::jsonb,$3::jsonb) ON CONFLICT (tenant_id,id) DO UPDATE SET channel_config=app_settings.channel_config || EXCLUDED.channel_config,channel_metadata=jsonb_set(app_settings.channel_metadata,ARRAY[$4],COALESCE(app_settings.channel_metadata->$4,'{}'::jsonb)||$5::jsonb,TRUE)`, tenant, mustJSON(sealedValues), `{}`, channel, mustJSON(metadata)); err != nil {
 		writeError(w, 500, "failed to save channel settings")
 		return
 	}
@@ -478,6 +484,7 @@ func (h *IntegrationsHandler) loadChannelConfig(ctx context.Context, tenant stri
 	values := map[string]string{}
 	if h.db.QueryRow(ctx, `SELECT channel_config FROM app_settings WHERE tenant_id=$1 AND id=TRUE`, tenant).Scan(&raw) == nil {
 		_ = json.Unmarshal(raw, &values)
+		values = security.OpenChannelConfig(tenant, values)
 	}
 	return values
 }
@@ -525,7 +532,14 @@ func (h *IntegrationsHandler) validateAndIdentifyChannel(ctx context.Context, ch
 			Name      string `json:"name"`
 			FirstName string `json:"first_name"`
 		}
-		if err := getJSON(ctx, "https://platform-api2.max.ru/me", token, &payload); err != nil {
+		maxBase := strings.TrimRight(strings.TrimSpace(os.Getenv("MAX_API_URL")), "/")
+		if maxBase == "" {
+			maxBase = "https://platform-api2.max.ru"
+		}
+		if !strings.HasPrefix(strings.ToLower(maxBase), "https://") {
+			return "", "", nil, errors.New("MAX_API_URL must use https://")
+		}
+		if err := getJSON(ctx, maxBase+"/me", token, &payload); err != nil {
 			return "", "", nil, errors.New("MAX token is invalid or getMe failed")
 		}
 		id := payload.UserID

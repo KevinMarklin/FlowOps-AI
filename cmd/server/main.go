@@ -71,24 +71,31 @@ func main() {
 		os.Exit(1)
 	}
 	knowledgeHandler := handlers.NewKnowledgeHandler(knowledgeBase, pool).WithGovernedWrites()
+	channelContext, stopChannels := context.WithCancel(context.Background())
+	defer stopChannels()
 	if err := knowledgeBase.PurgeExpired(); err != nil {
-		logger.Error("failed to purge knowledge at startup", "error", err)
+		logger.Error("failed to purge knowledge at startup", "error", security.SafeLogError(err))
 	}
 	go func() {
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
-		for range ticker.C {
-			if err := knowledgeBase.PurgeExpired(); err != nil {
-				logger.Error("knowledge TTL purge failed", "error", err)
+		for {
+			select {
+			case <-channelContext.Done():
+				return
+			case <-ticker.C:
+				if err := knowledgeBase.PurgeExpired(); err != nil {
+					logger.Error("knowledge TTL purge failed", "error", security.SafeLogError(err))
+				}
 			}
 		}
 	}()
 	envChannelConfig := channels.Config{
-		TelegramToken:  os.Getenv("TELEGRAM_BOT_TOKEN"),
-		MaxToken:       os.Getenv("MAX_BOT_TOKEN"),
-		MaxAPIURL:      os.Getenv("MAX_API_URL"),
-		MaxInsecureTLS: envBool("MAX_INSECURE_TLS", false),
-		MailIMAPHost:   os.Getenv("MAIL_IMAP_HOST"), MailSMTPHost: os.Getenv("MAIL_SMTP_HOST"),
+		TelegramToken: os.Getenv("TELEGRAM_BOT_TOKEN"),
+		MaxToken:      os.Getenv("MAX_BOT_TOKEN"),
+		MaxAPIURL:     os.Getenv("MAX_API_URL"),
+		MaxCAFile:     os.Getenv("MAX_CA_FILE"),
+		MailIMAPHost:  os.Getenv("MAIL_IMAP_HOST"), MailSMTPHost: os.Getenv("MAIL_SMTP_HOST"),
 		MailUser: os.Getenv("MAIL_USER"), MailPassword: os.Getenv("MAIL_PASSWORD"),
 		BuilderConfig: loadBuilderConfig,
 	}
@@ -109,44 +116,57 @@ func main() {
 		"anonymized_data_to_external_llm", externalLLMAllowed,
 		"sensitive_data_to_external_llm", envBool("FLOWOPS_AI_ALLOW_SENSITIVE", false),
 	)
-	ticketsHandler := handlers.NewTicketsHandler(pool, logger, ticketAnalyzer).WithCallbacks(callbacks).WithBuilderConfig(loadBuilderConfig)
+	ticketsHandler := handlers.NewTicketsHandler(pool, logger, ticketAnalyzer).WithCallbacks(callbacks).WithBuilderConfig(loadBuilderConfig).WithBackgroundContext(channelContext)
 	go func() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
-		for range ticker.C {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			if err := ticketsHandler.EvaluateSLA(ctx); err != nil {
-				logger.Error("SLA evaluation failed")
+		for {
+			select {
+			case <-channelContext.Done():
+				return
+			case <-ticker.C:
+				ctx, cancel := context.WithTimeout(channelContext, 20*time.Second)
+				if err := ticketsHandler.EvaluateSLA(ctx); err != nil {
+					logger.Error("SLA evaluation failed", "error", security.SafeLogError(err))
+				}
+				cancel()
 			}
-			cancel()
 		}
 	}()
 	go func() {
 		engine := workflows.Engine{DB: pool, Callbacks: callbacks}
 		ticker := time.NewTicker(3 * time.Second)
 		defer ticker.Stop()
-		for range ticker.C {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			if err := engine.Tick(ctx); err != nil {
-				logger.Error("Workflow evaluation failed")
+		for {
+			select {
+			case <-channelContext.Done():
+				return
+			case <-ticker.C:
+				ctx, cancel := context.WithTimeout(channelContext, 20*time.Second)
+				if err := engine.Tick(ctx); err != nil {
+					logger.Error("Workflow evaluation failed", "error", security.SafeLogError(err))
+				}
+				cancel()
 			}
-			cancel()
 		}
 	}()
 	go func() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
-		for range ticker.C {
-			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
-			if err := ticketsHandler.GenerateScheduledReports(ctx); err != nil {
-				logger.Error("Scheduled report generation failed")
+		for {
+			select {
+			case <-channelContext.Done():
+				return
+			case <-ticker.C:
+				ctx, cancel := context.WithTimeout(channelContext, 40*time.Second)
+				if err := ticketsHandler.GenerateScheduledReports(ctx); err != nil {
+					logger.Error("Scheduled report generation failed", "error", security.SafeLogError(err))
+				}
+				cancel()
 			}
-			cancel()
 		}
 	}()
 	smartHandler := handlers.NewSmartHandler(knowledgeBase, ticketAnalyzer).WithBuilderConfig(loadBuilderConfig).WithDraftStore(knowledgeHandler.ImportDraft)
-	channelContext, stopChannels := context.WithCancel(context.Background())
-	defer stopChannels()
 	go delivery.New(pool, ticketsHandler.Deliver).Run(channelContext, logger)
 	channelStatusUpdate := func(tenant, channel, status, lastError string) {
 		entry := map[string]string{"status": status, "last_error": security.SafeChannelError(lastError)}
@@ -154,7 +174,7 @@ func main() {
 	}
 	channelManager := channels.NewManager(channelContext, ticketsHandler.IngestMessage, logger, channelStatusUpdate).WithEmployeeTickets(ticketsHandler)
 	loadTenantChannels := func(ctx context.Context, tenant string) (channels.Config, error) {
-		base := channels.Config{TenantID: tenant, MaxAPIURL: os.Getenv("MAX_API_URL"), MaxInsecureTLS: envBool("MAX_INSECURE_TLS", false), BuilderConfig: func(ctx context.Context) (settings.BuilderConfig, error) {
+		base := channels.Config{TenantID: tenant, MaxAPIURL: os.Getenv("MAX_API_URL"), MaxCAFile: os.Getenv("MAX_CA_FILE"), BuilderConfig: func(ctx context.Context) (settings.BuilderConfig, error) {
 			return integrationsHandler.LoadBuilderConfig(security.WithTenantID(ctx, tenant))
 		}}
 		var raw []byte
@@ -164,6 +184,7 @@ func main() {
 		values := map[string]string{}
 		if len(raw) > 0 {
 			_ = json.Unmarshal(raw, &values)
+			values = security.OpenChannelConfig(tenant, values)
 		}
 		return channels.ForTenant(tenant, envChannelConfig, base, values), nil
 	}
@@ -229,6 +250,9 @@ func main() {
 	workspaceHandler := security.NewWorkspaceHandler(pool)
 	passwordHandler := security.NewPasswordHandler(pool)
 	botLinksHandler := security.NewBotLinksHandler(pool)
+	mux.HandleFunc("GET /api/health", healthHandler(pool.Ping))
+	mux.HandleFunc("GET /api/v1/demo/accounts", passwordHandler.DemoAccounts)
+	mux.HandleFunc("POST /api/v1/demo/switch", passwordHandler.DemoSwitch)
 	mux.HandleFunc("GET /api/v1/profile/bots", botLinksHandler.Status)
 	mux.HandleFunc("POST /api/v1/profile/bots/{channel}", botLinksHandler.Change)
 	mux.HandleFunc("DELETE /api/v1/profile/bots/{channel}", botLinksHandler.Change)
@@ -256,6 +280,7 @@ func main() {
 	mux.HandleFunc("GET /api/tickets", ticketsHandler.List)
 	mux.HandleFunc("GET /api/v1/notifications/sla", ticketsHandler.SLANotifications)
 	mux.HandleFunc("GET /api/tickets/{id}", ticketsHandler.Detail)
+	mux.HandleFunc("GET /api/tickets/{id}/onec-context", ticketsHandler.TicketOneCContext)
 	mux.HandleFunc("GET /api/tickets/{id}/fields", ticketsHandler.CustomFields)
 	mux.HandleFunc("PUT /api/tickets/{id}/fields", ticketsHandler.CustomFields)
 	mux.HandleFunc("GET /api/tickets/{id}/attachments", ticketsHandler.Attachments)
@@ -290,11 +315,8 @@ func main() {
 	documentation.Register(mux, "LICENSE")
 	mux.Handle("GET /widget.js", noStoreFileServer(http.Dir("web")))
 	mux.Handle("GET /", noStoreFileServer(http.Dir("web")))
-	mux.HandleFunc("GET /tickets/{id}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		http.ServeFile(w, r, "web/index.html")
-	})
 	mux.Handle("POST /api/tickets/{id}/feedback", security.ProtectIngestWithKeys(http.HandlerFunc(ticketsHandler.Feedback), os.Getenv("FLOWOPS_INGEST_TOKEN"), pool))
+	mux.Handle("OPTIONS /api/tickets/{id}/feedback", security.ProtectIngestWithKeys(http.HandlerFunc(ticketsHandler.Feedback), os.Getenv("FLOWOPS_INGEST_TOKEN"), pool))
 	mux.HandleFunc("POST /api/tickets/{id}/reply", ticketsHandler.Reply)
 	mux.HandleFunc("GET /api/tickets/{id}/messages", ticketsHandler.Messages)
 	mux.HandleFunc("POST /api/tickets/{id}/messages", ticketsHandler.Messages)
@@ -348,9 +370,10 @@ func main() {
 	mux.HandleFunc("PATCH /api/knowledge/{filename}", knowledgeHandler.Update)
 	mux.HandleFunc("DELETE /api/knowledge/{filename}", knowledgeHandler.Delete)
 
+	bindAddr := strings.TrimSpace(os.Getenv("FLOWOPS_BIND_ADDR"))
 	server := &http.Server{
-		Addr:              ":" + port,
-		Handler:           loggingMiddleware(logger, security.ProtectOperatorTenants(mux, pool)),
+		Addr:              bindAddr + ":" + port,
+		Handler:           loggingMiddleware(logger, securityHeadersMiddleware(security.ProtectOperatorTenants(mux, pool))),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      45 * time.Second,
@@ -367,18 +390,51 @@ func main() {
 	signal.Notify(shutdownSignal, os.Interrupt, syscall.SIGTERM)
 	select {
 	case err := <-serverErrors:
+		stopChannels()
 		if !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("server stopped unexpectedly", "error", err)
+			logger.Error("server stopped unexpectedly", "error", security.SafeLogError(err))
 			os.Exit(1)
 		}
 	case sig := <-shutdownSignal:
 		logger.Info("shutting down server", "signal", sig.String())
+		stopChannels()
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := server.Shutdown(ctx); err != nil {
-			logger.Error("graceful shutdown failed", "error", err)
+			logger.Error("graceful shutdown failed", "error", security.SafeLogError(err))
 		}
 	}
+}
+
+func healthHandler(ping func(context.Context) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if ping == nil || ping(ctx) != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"status":"degraded"}`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	}
+}
+
+func securityHeadersMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		path := r.URL.Path
+		if path != "/widget.js" && !strings.HasPrefix(path, "/api/v1/widget/") {
+			w.Header().Set("X-Frame-Options", "DENY")
+		}
+		if !strings.HasPrefix(path, "/documentation") && path != "/license" {
+			w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'")
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func envBool(name string, fallback bool) bool {

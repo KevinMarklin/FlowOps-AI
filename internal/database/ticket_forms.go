@@ -49,7 +49,7 @@ BEGIN
  IF paused AND NEW.sla_paused_at IS NULL THEN NEW.sla_paused_at:=NOW();
  ELSIF NOT paused AND NEW.sla_paused_at IS NOT NULL THEN
   seconds:=0;
-  IF cfg->'sla'->>'clock'='business' THEN
+  IF COALESCE(cfg->'sla'->>'clock','business')='business' THEN
    zone:=COALESCE(cfg->>'timezone','Europe/Moscow');
    FOR day IN SELECT generate_series((NEW.sla_paused_at AT TIME ZONE zone)::DATE,(NOW() AT TIME ZONE zone)::DATE,INTERVAL '1 day')::DATE LOOP
     IF COALESCE(cfg->'calendar'->'days','[1,2,3,4,5]') @> to_jsonb(ARRAY[EXTRACT(DOW FROM day)::INTEGER]) AND NOT COALESCE(NULLIF(cfg->'calendar'->'holidays','null'::jsonb),'[]'::jsonb) @> to_jsonb(ARRAY[day::TEXT]) THEN
@@ -75,7 +75,7 @@ ALTER TABLE tickets ADD COLUMN IF NOT EXISTS tags JSONB NOT NULL DEFAULT '[]';
 ALTER TABLE tickets ADD COLUMN IF NOT EXISTS custom_data JSONB NOT NULL DEFAULT '{}';
 ALTER TABLE tickets ADD COLUMN IF NOT EXISTS form_snapshot JSONB NOT NULL DEFAULT '{}';
 
-CREATE INDEX IF NOT EXISTS organization_units_parent ON organization_units(tenant_id,parent_id);
+DROP INDEX IF EXISTS organization_units_parent;
 CREATE INDEX IF NOT EXISTS ticket_assignee_open ON tickets(tenant_id,assignee_id) WHERE status NOT IN ('closed','auto_resolved');
 CREATE OR REPLACE FUNCTION flowops_rule_matches(rule JSONB,data JSONB,cfg JSONB) RETURNS BOOLEAN LANGUAGE plpgsql STABLE AS $$
 DECLARE m RECORD; actual TEXT; membership BOOLEAN; zone TEXT; local_at TIMESTAMP; working BOOLEAN; load_count INTEGER;

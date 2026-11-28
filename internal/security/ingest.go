@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -17,6 +16,14 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+type ingestAuthContextKey struct{}
+
+// IsIngestAuthenticated reports whether the request passed ProtectIngestWithKeys.
+func IsIngestAuthenticated(ctx context.Context) bool {
+	v, _ := ctx.Value(ingestAuthContextKey{}).(bool)
+	return v
+}
 
 // Ingest credentials belong to a trusted adapter, not to end users or operators.
 // An authenticated adapter is responsible for verifying its sender identities.
@@ -156,20 +163,21 @@ func ProtectIngestWithKeys(next http.Handler, token string, db *pgxpool.Pool) ht
 					w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
 					w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key")
 					w.Header().Set("Vary", "Origin")
-					body, readErr := io.ReadAll(http.MaxBytesReader(w, r.Body, 2<<20))
-					if readErr != nil {
-						ingestError(w, http.StatusBadRequest, "invalid ingest body")
-						return
+					if !strings.HasSuffix(r.URL.Path, "/feedback") {
+						body, readErr := io.ReadAll(http.MaxBytesReader(w, r.Body, 2<<20))
+						if readErr != nil {
+							ingestError(w, http.StatusBadRequest, "invalid ingest body")
+							return
+						}
+						var payload struct {
+							Channel string `json:"channel"`
+						}
+						if json.Unmarshal(body, &payload) != nil || payload.Channel != "widget" {
+							ingestUnauthorized(w)
+							return
+						}
+						r.Body = io.NopCloser(bytes.NewReader(body))
 					}
-					var payload struct {
-						Channel string `json:"channel"`
-					}
-					if json.Unmarshal(body, &payload) != nil || payload.Channel != "widget" {
-						ingestUnauthorized(w)
-						return
-					}
-					r.Body = io.NopCloser(bytes.NewReader(body))
-					widgetKey = true
 				}
 				tenantID = key.tenant
 				authorized, identity = true, hex.EncodeToString(credentialHash[:])
@@ -192,10 +200,13 @@ func ProtectIngestWithKeys(next http.Handler, token string, db *pgxpool.Pool) ht
 			w.Header().Set("Access-Control-Allow-Origin", r.Header.Get("Origin"))
 		}
 		ctx := context.WithValue(r.Context(), tenantContextKey{}, tenantID)
+		ctx = context.WithValue(ctx, ingestAuthContextKey{}, true)
 		r = r.WithContext(ctx)
 		next.ServeHTTP(w, r)
 	})
 }
+
+const maxIngestLimiterEntries = 10000
 
 func (l *ingestLimiter) allow(key string) bool {
 	now := time.Now()
@@ -206,8 +217,21 @@ func (l *ingestLimiter) allow(key string) bool {
 			delete(l.windows, candidate)
 		}
 	}
-	window := l.windows[key]
-	if now.Sub(window.started) >= time.Minute {
+	window, exists := l.windows[key]
+	if !exists || now.Sub(window.started) >= time.Minute {
+		if !exists && len(l.windows) >= maxIngestLimiterEntries {
+			oldestKey := ""
+			var oldestTime time.Time
+			for k, w := range l.windows {
+				if oldestKey == "" || w.started.Before(oldestTime) {
+					oldestKey = k
+					oldestTime = w.started
+				}
+			}
+			if oldestKey != "" {
+				delete(l.windows, oldestKey)
+			}
+		}
 		window = rateWindow{started: now}
 	}
 	window.count++
@@ -216,11 +240,7 @@ func (l *ingestLimiter) allow(key string) bool {
 }
 
 func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err == nil {
-		return host
-	}
-	return r.RemoteAddr
+	return RequestClientIP(r)
 }
 func ingestUnauthorized(w http.ResponseWriter) {
 	w.Header().Set("WWW-Authenticate", "Bearer")

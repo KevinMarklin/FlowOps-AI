@@ -141,7 +141,8 @@ func TestMAXCallbackRatesAnswerAndUsesInlineKeyboard(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"update_type":"message_callback","callback":{"callback_id":"test","payload":"emp:rate:42:51:5","user":{"user_id":17}},"message":{"recipient":{"chat_type":"dialog","chat_id":17}}}`), &update); err != nil {
 		t.Fatal(err)
 	}
-	if err := handleMaxCallback(context.Background(), Config{MaxToken: "fixture", MaxAPIURL: server.URL, MaxInsecureTLS: true}, update, service); err != nil {
+	caFile := writeServerCAPEM(t, server)
+	if err := handleMaxCallback(context.Background(), Config{MaxToken: "fixture", MaxAPIURL: server.URL, MaxCAFile: caFile}, update, service); err != nil {
 		t.Fatal(err)
 	}
 	if service.sender != "max:17" || service.score != 5 || service.message != 51 || strings.Join(methods, ",") != "/answers,/messages" {

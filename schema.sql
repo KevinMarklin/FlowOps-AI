@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
     tenant_id TEXT NOT NULL DEFAULT 'default',
     id BOOLEAN NOT NULL DEFAULT TRUE CHECK (id),
     widget_title TEXT NOT NULL DEFAULT 'Онлайн-поддержка',
-    widget_color TEXT NOT NULL DEFAULT '#2563eb',
+    widget_color TEXT NOT NULL DEFAULT '#0b5367',
     widget_greeting TEXT NOT NULL DEFAULT 'Здравствуйте! Чем мы можем помочь?',
     builder_config JSONB NOT NULL DEFAULT '{}'::jsonb,
     channel_config JSONB NOT NULL DEFAULT '{}'::jsonb,
@@ -170,6 +170,9 @@ CREATE INDEX IF NOT EXISTS ticket_requests_ticket ON ticket_requests(ticket_id);
 
 -- Persistent ticket conversations and answer ratings.
 
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS requester_message TEXT NOT NULL DEFAULT '';
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS requester_message_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS ai_trace JSONB;
 ALTER TABLE tickets ADD COLUMN IF NOT EXISTS requester_closed BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE TABLE IF NOT EXISTS ticket_messages (
  id BIGSERIAL PRIMARY KEY,
@@ -513,7 +516,7 @@ BEGIN
  IF paused AND NEW.sla_paused_at IS NULL THEN NEW.sla_paused_at:=NOW();
  ELSIF NOT paused AND NEW.sla_paused_at IS NOT NULL THEN
   seconds:=0;
-  IF cfg->'sla'->>'clock'='business' THEN
+  IF COALESCE(cfg->'sla'->>'clock','business')='business' THEN
    zone:=COALESCE(cfg->>'timezone','Europe/Moscow');
    FOR day IN SELECT generate_series((NEW.sla_paused_at AT TIME ZONE zone)::DATE,(NOW() AT TIME ZONE zone)::DATE,INTERVAL '1 day')::DATE LOOP
     IF COALESCE(cfg->'calendar'->'days','[1,2,3,4,5]') @> to_jsonb(ARRAY[EXTRACT(DOW FROM day)::INTEGER]) AND NOT COALESCE(NULLIF(cfg->'calendar'->'holidays','null'::jsonb),'[]'::jsonb) @> to_jsonb(ARRAY[day::TEXT]) THEN
@@ -539,7 +542,7 @@ ALTER TABLE tickets ADD COLUMN IF NOT EXISTS tags JSONB NOT NULL DEFAULT '[]';
 ALTER TABLE tickets ADD COLUMN IF NOT EXISTS custom_data JSONB NOT NULL DEFAULT '{}';
 ALTER TABLE tickets ADD COLUMN IF NOT EXISTS form_snapshot JSONB NOT NULL DEFAULT '{}';
 
-CREATE INDEX IF NOT EXISTS organization_units_parent ON organization_units(tenant_id,parent_id);
+DROP INDEX IF EXISTS organization_units_parent;
 CREATE INDEX IF NOT EXISTS ticket_assignee_open ON tickets(tenant_id,assignee_id) WHERE status NOT IN ('closed','auto_resolved');
 CREATE OR REPLACE FUNCTION flowops_rule_matches(rule JSONB,data JSONB,cfg JSONB) RETURNS BOOLEAN LANGUAGE plpgsql STABLE AS $$
 DECLARE m RECORD; actual TEXT; membership BOOLEAN; zone TEXT; local_at TIMESTAMP; working BOOLEAN; load_count INTEGER;
@@ -679,4 +682,17 @@ CREATE TABLE IF NOT EXISTS onec_connections (
  config JSONB NOT NULL,
  secret_ciphertext TEXT NOT NULL DEFAULT '',
  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS ai_feedback_reviews (
+ tenant_id TEXT NOT NULL,
+ message_id BIGINT NOT NULL REFERENCES ticket_messages(id) ON DELETE CASCADE,
+ category TEXT NOT NULL,
+ note TEXT NOT NULL DEFAULT '',
+ sample JSONB NOT NULL,
+ approved BOOLEAN NOT NULL DEFAULT FALSE,
+ reviewer TEXT NOT NULL,
+ revision INTEGER NOT NULL DEFAULT 1,
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+ PRIMARY KEY(tenant_id,message_id)
 );

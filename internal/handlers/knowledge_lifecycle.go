@@ -87,7 +87,7 @@ func (h *KnowledgeHandler) configureManagedKnowledge() {
 				return nil, err
 			}
 		}
-		rows, err := h.db.Query(ctx, `SELECT a.id,v.document FROM kb_articles a JOIN kb_article_versions v ON v.article_id=a.id AND v.tenant_id=a.tenant_id AND v.revision=a.published_revision WHERE a.tenant_id=$1 AND a.state NOT IN ('stale','archived') AND a.published_revision IS NOT NULL`, tenant)
+		rows, err := h.db.Query(ctx, `SELECT a.id,v.document,a.updated_at FROM kb_articles a JOIN kb_article_versions v ON v.article_id=a.id AND v.tenant_id=a.tenant_id AND v.revision=a.published_revision WHERE a.tenant_id=$1 AND a.state NOT IN ('stale','archived') AND a.published_revision IS NOT NULL`, tenant)
 		if err != nil {
 			return nil, err
 		}
@@ -96,7 +96,8 @@ func (h *KnowledgeHandler) configureManagedKnowledge() {
 		for rows.Next() {
 			var id string
 			var raw []byte
-			if err = rows.Scan(&id, &raw); err != nil {
+			var updatedAt time.Time
+			if err = rows.Scan(&id, &raw, &updatedAt); err != nil {
 				return nil, err
 			}
 			var d ArticleDocument
@@ -111,7 +112,7 @@ func (h *KnowledgeHandler) configureManagedKnowledge() {
 					return "incident"
 				}
 				return "permanent"
-			}(), IncidentState: "active", ExpiresAt: d.ExpiresAt})
+			}(), IncidentState: "active", ExpiresAt: d.ExpiresAt, UpdatedAt: updatedAt})
 		}
 		return docs, rows.Err()
 	})

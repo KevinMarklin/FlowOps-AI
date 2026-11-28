@@ -118,7 +118,19 @@ func (h *KnowledgeHandler) Create(w http.ResponseWriter, r *http.Request) {
 		expiresAt = &value
 	}
 	if h.governed {
-		article, err := h.createManagedArticle(r.Context(), ArticleDocument{Title: request.Title, Department: request.Department, Keywords: request.Keywords, Content: request.Content, ReviewDue: expiresAt, Sources: []KnowledgeSource{{Type: "manual", ID: "legacy-form"}}})
+		sources := []KnowledgeSource{{Type: "manual", ID: "legacy-form"}}
+		if ticketID := auditTicketID(r.URL.Query().Get("ticket_id")); ticketID != nil {
+			sources = []KnowledgeSource{{Type: "ticket", ID: strconv.Itoa(*ticketID)}}
+		}
+		article, err := h.createManagedArticle(r.Context(), ArticleDocument{
+			Kind:       request.Kind,
+			Title:      request.Title,
+			Department: request.Department,
+			Keywords:   request.Keywords,
+			Content:    request.Content,
+			ExpiresAt:  expiresAt,
+			Sources:    sources,
+		})
 		if err != nil {
 			writeError(w, 400, err.Error())
 			return
@@ -132,7 +144,7 @@ func (h *KnowledgeHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Info("knowledge document accepted through API", "filename", document.Filename, "department", document.Department)
-	h.audit(r.Context(), "KB_CREATED", "operator", auditTicketID(r.URL.Query().Get("ticket_id")), "Добавлен регламент базы знаний")
+	h.audit(r.Context(), "KB_CREATED", knowledgeActor(r.Context()), auditTicketID(r.URL.Query().Get("ticket_id")), "Добавлен регламент базы знаний")
 	writeJSON(w, http.StatusCreated, knowledgeDocument{Filename: document.Filename, Department: document.Department, Title: document.Title, Keywords: document.Keywords, Content: document.Content, Kind: document.Kind, IncidentState: document.IncidentState, ExpiresAt: document.ExpiresAt})
 }
 
@@ -200,9 +212,10 @@ func (h *KnowledgeHandler) Update(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		h.audit(r.Context(), "KB_CREATED", "operator", nil, "Обновлён регламент базы знаний")
+		actor := knowledgeActor(r.Context())
+		h.audit(r.Context(), "KB_CREATED", actor, nil, "Обновлён регламент базы знаний")
 		if resolvedIncident {
-			h.audit(r.Context(), "INCIDENT_RESOLVED", "operator", nil, "Оператор подтвердил устранение сбоя")
+			h.audit(r.Context(), "INCIDENT_RESOLVED", actor, nil, "Оператор подтвердил устранение сбоя")
 		}
 		writeJSON(w, http.StatusOK, knowledgeDocument{Filename: created.Filename, Department: created.Department, Title: created.Title, Keywords: created.Keywords, Content: created.Content, Kind: created.Kind, IncidentState: created.IncidentState, ExpiresAt: created.ExpiresAt})
 		return
@@ -229,6 +242,13 @@ func (h *KnowledgeHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+func knowledgeActor(ctx context.Context) string {
+	if actor := security.RequesterID(ctx); actor != "" {
+		return actor
+	}
+	return "operator"
 }
 
 func (h *KnowledgeHandler) audit(ctx context.Context, eventType, actor string, ticketID *int, details string) {

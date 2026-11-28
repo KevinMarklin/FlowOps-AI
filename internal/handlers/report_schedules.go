@@ -117,6 +117,7 @@ func (h *TicketsHandler) ReportSchedules(w http.ResponseWriter, r *http.Request)
 			writeError(w, 404, "Шаблон не найден")
 			return
 		}
+		h.triggerScheduledReports()
 		writeJSON(w, 202, map[string]any{"queued": true})
 		return
 	}
@@ -199,8 +200,37 @@ func (h *TicketsHandler) ReportSchedules(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, 200, s)
 }
 
+func (h *TicketsHandler) triggerScheduledReports() {
+	if h.db == nil {
+		return
+	}
+	sem := h.reportSem
+	if sem != nil {
+		select {
+		case sem <- struct{}{}:
+		default:
+			return
+		}
+	}
+	baseCtx := h.bgCtx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	go func() {
+		if sem != nil {
+			defer func() { <-sem }()
+		}
+		ctx, cancel := context.WithTimeout(baseCtx, 40*time.Second)
+		defer cancel()
+		if err := h.GenerateScheduledReports(ctx); err != nil && h.logger != nil {
+			h.logger.Error("Immediate scheduled report generation failed", "error", security.SafeLogError(err))
+		}
+	}()
+}
+
 // GenerateScheduledReports uses the same analytical interface and exporters as
-// interactive reports. Claims, output and advancement are one transaction.
+// interactive reports. Claim and save run in separate short transactions so
+// analytical read snapshots never nest inside a write lock transaction.
 func (h *TicketsHandler) GenerateScheduledReports(ctx context.Context) error {
 	for i := 0; i < 5; i++ {
 		worked, err := h.generateReport(ctx)
@@ -259,7 +289,16 @@ func (h *TicketsHandler) generateReport(ctx context.Context) (bool, error) {
 		}
 		return true, tx.Commit(ctx)
 	}
-	end := s.NextRun
+	origNextRun := s.NextRun
+	// Lease the schedule briefly and release Tx1 before running the analytical query.
+	if _, err = tx.Exec(ctx, `UPDATE report_schedules SET manual_requested=FALSE,next_run=GREATEST(next_run,NOW())+INTERVAL '2 minutes' WHERE tenant_id=$1 AND id=$2`, tenant, s.ID); err != nil {
+		return false, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return false, err
+	}
+
+	end := origNextRun
 	if manual {
 		end = time.Now().UTC()
 	}
@@ -273,21 +312,27 @@ func (h *TicketsHandler) generateReport(ctx context.Context) (bool, error) {
 	request, _ := http.NewRequestWithContext(security.WithPrincipal(ctx, p), "GET", "http://internal/api/analytics/explore?"+q.Encode(), nil)
 	output := httptest.NewRecorder()
 	h.Analytics(output, request)
+
+	tx2, err := h.db.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx2.Rollback(ctx)
 	if output.Code != 200 || output.Body.Len() > 8<<20 {
-		_, err = tx.Exec(ctx, `UPDATE report_schedules SET manual_requested=FALSE,last_error='Не удалось сформировать отчёт',next_run=GREATEST(next_run,NOW())+INTERVAL '5 minutes' WHERE tenant_id=$1 AND id=$2`, tenant, s.ID)
+		_, err = tx2.Exec(ctx, `UPDATE report_schedules SET last_error='Не удалось сформировать отчёт',next_run=GREATEST(next_run,NOW())+INTERVAL '5 minutes' WHERE tenant_id=$1 AND id=$2`, tenant, s.ID)
 		if err != nil {
 			return false, err
 		}
-		return true, tx.Commit(ctx)
+		return true, tx2.Commit(ctx)
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO report_artifacts(tenant_id,schedule_id,owner_id,period_end,format,content) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`, tenant, s.ID, owner, end, s.Format, output.Body.Bytes()); err != nil {
+	if _, err = tx2.Exec(ctx, `INSERT INTO report_artifacts(tenant_id,schedule_id,owner_id,period_end,format,content) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`, tenant, s.ID, owner, end, s.Format, output.Body.Bytes()); err != nil {
 		return false, err
 	}
-	if _, err = tx.Exec(ctx, `UPDATE report_schedules SET manual_requested=FALSE,last_error='',next_run=CASE WHEN $3 THEN next_run ELSE GREATEST(next_run,NOW())+$4::integer*INTERVAL '1 day' END WHERE tenant_id=$1 AND id=$2`, tenant, s.ID, manual, s.IntervalDays); err != nil {
+	if _, err = tx2.Exec(ctx, `UPDATE report_schedules SET last_error='',next_run=CASE WHEN $3 THEN $5 ELSE GREATEST($5,NOW())+$4::integer*INTERVAL '1 day' END WHERE tenant_id=$1 AND id=$2`, tenant, s.ID, manual, s.IntervalDays, origNextRun); err != nil {
 		return false, err
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO audit_logs(tenant_id,event_type,actor,details) VALUES($1,'REPORT_GENERATED',$2,$3)`, tenant, owner, s.ID); err != nil {
+	if _, err = tx2.Exec(ctx, `INSERT INTO audit_logs(tenant_id,event_type,actor,details) VALUES($1,'REPORT_GENERATED',$2,$3)`, tenant, owner, s.ID); err != nil {
 		return false, err
 	}
-	return true, tx.Commit(ctx)
+	return true, tx2.Commit(ctx)
 }

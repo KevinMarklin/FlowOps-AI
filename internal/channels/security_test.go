@@ -3,36 +3,54 @@ package channels
 import (
 	"bufio"
 	"context"
+	"encoding/pem"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
 
-func TestMAXRejectsHTTPAndRequiresExplicitInsecureTLSOptIn(t *testing.T) {
+func writeServerCAPEM(t *testing.T, s *httptest.Server) string {
+	t.Helper()
+	caPath := filepath.Join(t.TempDir(), "ca.pem")
+	block := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw})
+	if err := os.WriteFile(caPath, block, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return caPath
+}
+
+func TestMAXRejectsHTTPAndRequiresTrustedTLS(t *testing.T) {
 	maxClients.Delete(false)
 	maxClients.Delete(true)
 	calls := 0
 	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls++; w.WriteHeader(200) }))
 	defer s.Close()
-	for _, cfg := range []Config{{MaxAPIURL: "http://example.test", MaxToken: "synthetic"}, {MaxAPIURL: s.URL, MaxToken: "synthetic"}} {
+	for _, cfg := range []Config{
+		{MaxAPIURL: "http://example.test", MaxToken: "synthetic"},
+		{MaxAPIURL: s.URL, MaxToken: "synthetic"},
+		{MaxAPIURL: s.URL, MaxToken: "synthetic", MaxInsecureTLS: true},
+	} {
 		if resp, err := maxRequest(context.Background(), cfg, "POST", "/messages", nil, nil); err == nil {
 			resp.Body.Close()
 			t.Fatal("insecure transport accepted")
 		}
 	}
 	if calls != 0 {
-		t.Fatal("token was sent without the explicit TLS opt-in")
+		t.Fatal("token was sent without trusted TLS")
 	}
-	resp, err := maxRequest(context.Background(), Config{MaxAPIURL: s.URL, MaxToken: "synthetic", MaxInsecureTLS: true}, "POST", "/messages", nil, nil)
+	caFile := writeServerCAPEM(t, s)
+	resp, err := maxRequest(context.Background(), Config{MaxAPIURL: s.URL, MaxToken: "synthetic", MaxCAFile: caFile}, "POST", "/messages", nil, nil)
 	if err != nil {
-		t.Fatalf("explicit MAX_INSECURE_TLS opt-in failed: %v", err)
+		t.Fatalf("trusted custom CA failed: %v", err)
 	}
 	resp.Body.Close()
 	if calls != 1 {
-		t.Fatal("explicit MAX_INSECURE_TLS opt-in did not reach endpoint")
+		t.Fatal("trusted custom CA did not reach endpoint")
 	}
 }
 
@@ -69,6 +87,9 @@ func TestMAXDoesNotRedirectCredentials(t *testing.T) {
 }
 
 func TestMailDialCancellationInterruptsStalledHandshake(t *testing.T) {
+	prev := allowLoopbackMailForTest
+	allowLoopbackMailForTest = true
+	t.Cleanup(func() { allowLoopbackMailForTest = prev })
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

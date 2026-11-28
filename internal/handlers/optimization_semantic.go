@@ -56,12 +56,14 @@ func (h *TicketsHandler) SemanticOpportunities(w http.ResponseWriter, r *http.Re
 		if err = rows.Scan(&t.ID, &t.Text, &t.Department, &seconds); err != nil {
 			break
 		}
-		if !analyzer.ExternalModelInputAllowed(t.Text) {
-			rows.Close()
-			writeError(w, 400, "В выборке есть материалы, требующие ручной проверки")
-			return
+		if security.CheckPromptInput(t.Text, security.MaxTicketBytes) != "" || !analyzer.ExternalModelInputAllowed(t.Text) {
+			continue
 		}
-		t.Text = security.MaskPII(t.Text).MaskedText
+		masked := security.MaskPII(t.Text)
+		if c.AI.DenyPersonalData && masked.MaskedCount > 0 {
+			continue
+		}
+		t.Text = masked.MaskedText
 		if len([]rune(t.Text)) > 800 {
 			t.Text = string([]rune(t.Text)[:800])
 		}

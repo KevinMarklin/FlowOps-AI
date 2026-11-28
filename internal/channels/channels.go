@@ -3,7 +3,9 @@ package channels
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -18,7 +20,8 @@ type Config struct {
 	TelegramToken  string
 	MaxToken       string
 	MaxAPIURL      string
-	MaxInsecureTLS bool
+	MaxCAFile      string
+	MaxInsecureTLS bool // Deprecated: ignored; TLS verification is always enforced. Use MaxCAFile for private CAs.
 	MailIMAPHost   string
 	MailSMTPHost   string
 	MailUser       string
@@ -102,16 +105,29 @@ func (c Config) maxURL() string {
 var maxClients sync.Map
 
 func (c Config) maxHTTPClient() *http.Client {
-	if client, ok := maxClients.Load(c.MaxInsecureTLS); ok {
+	caFile := strings.TrimSpace(c.MaxCAFile)
+	cacheKey := any(false)
+	if caFile != "" {
+		cacheKey = "ca:" + caFile
+	}
+	if client, ok := maxClients.Load(cacheKey); ok {
 		return client.(*http.Client)
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	if c.MaxInsecureTLS {
-		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12} // #nosec G402 -- explicit MAX_INSECURE_TLS opt-in
+	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: false}
+	if caFile != "" {
+		roots, err := x509.SystemCertPool()
+		if err != nil || roots == nil {
+			roots = x509.NewCertPool()
+		}
+		if pemData, err := os.ReadFile(caFile); err == nil && roots.AppendCertsFromPEM(pemData) {
+			tlsCfg.RootCAs = roots
+		}
 	}
+	transport.TLSClientConfig = tlsCfg
 	transport.DisableKeepAlives = true
 	client := &http.Client{Transport: transport, Timeout: 40 * time.Second, CheckRedirect: rejectChannelRedirect}
-	actual, _ := maxClients.LoadOrStore(c.MaxInsecureTLS, client)
+	actual, _ := maxClients.LoadOrStore(cacheKey, client)
 	return actual.(*http.Client)
 }
 

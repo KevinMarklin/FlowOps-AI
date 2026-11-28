@@ -147,13 +147,63 @@ func pollEmail(ctx context.Context, cfg Config, ingest IngestFunc, logger interf
 
 type emailSender func(context.Context, Config, string, string, int, string, string, bool) error
 
+func quoteIMAP(value string) (string, error) {
+	if strings.ContainsAny(value, "\r\n\x00") {
+		return "", errors.New("mail credentials contain invalid control characters")
+	}
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(value) + `"`, nil
+}
+
+var (
+	replySubjectTicketPattern = regexp.MustCompile(`(?i)\[Заявка\s*#(\d+)\]`)
+	replyHeaderTicketPattern  = regexp.MustCompile(`(?i)<(?:flowops-)?ticket-(\d+)(?:-[^@>]*)?@[^>]+>`)
+)
+
+func parseEmailReplyTicketID(subject, inReplyTo, references string) int {
+	for _, candidate := range []struct {
+		pattern *regexp.Regexp
+		value   string
+	}{
+		{replySubjectTicketPattern, subject},
+		{replyHeaderTicketPattern, inReplyTo},
+		{replyHeaderTicketPattern, references},
+	} {
+		if m := candidate.pattern.FindStringSubmatch(candidate.value); len(m) == 2 {
+			if id, err := strconv.Atoi(m[1]); err == nil && id > 0 {
+				return id
+			}
+		}
+	}
+	return 0
+}
+
+func formatReplySubject(ticketID int, subject string) string {
+	clean := strings.TrimSpace(subject)
+	if replySubjectTicketPattern.MatchString(clean) {
+		if strings.HasPrefix(strings.ToLower(clean), "re:") {
+			return clean
+		}
+		return "Re: " + clean
+	}
+	if clean == "" {
+		clean = "Ответ службы поддержки FlowOps AI"
+	}
+	return fmt.Sprintf("Re: [Заявка #%d] %s", ticketID, clean)
+}
+
 func pollIMAPMailbox(ctx context.Context, session *imapSession, cfg Config, ingest IngestFunc, logger interface {
 	Info(string, ...any)
 	Error(string, ...any)
 }, send emailSender) error {
-	var err error
-	quote := func(value string) string { return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(value) + `"` }
-	if _, err = session.command(ctx, "LOGIN "+quote(cfg.MailUser)+" "+quote(cfg.MailPassword)); err != nil {
+	quotedUser, err := quoteIMAP(cfg.MailUser)
+	if err != nil {
+		return err
+	}
+	quotedPass, err := quoteIMAP(cfg.MailPassword)
+	if err != nil {
+		return err
+	}
+	if _, err = session.command(ctx, "LOGIN "+quotedUser+" "+quotedPass); err != nil {
 		return err
 	}
 	selected, err := session.command(ctx, "SELECT INBOX")
@@ -207,13 +257,14 @@ func pollIMAPMailbox(ctx context.Context, session *imapSession, cfg Config, inge
 		if strings.TrimSpace(bodyText) == "" {
 			bodyText = "(Письмо без текстового содержимого)"
 		}
-		result, ingestErr := ingest(ctx, models.IngestRequest{Channel: "email", Sender: from.Address, Subject: subject, Message: bodyText, IdempotencyKey: emailRequestKey(cfg, validity, id)})
+		replyTicketID := parseEmailReplyTicketID(subject, message.Header.Get("In-Reply-To"), message.Header.Get("References"))
+		result, ingestErr := ingest(ctx, models.IngestRequest{Channel: "email", Sender: from.Address, Subject: subject, Message: bodyText, IdempotencyKey: emailRequestKey(cfg, validity, id), ReplyToTicketID: replyTicketID})
 		if ingestErr != nil {
 			logger.Error("email ingest failed", "message_uid", id, "error", ingestErr.Error())
 			processingErr = errors.Join(processingErr, errors.New("email ingest failed; message retained unread"))
 			continue
 		}
-		if err := send(ctx, cfg, from.Address, fmt.Sprintf("Re: [Заявка #%d] %s", result.TicketID, subject), result.TicketID, html.EscapeString(bodyText), result.ReplyText, result.AutoReplied); err != nil {
+		if err := send(ctx, cfg, from.Address, formatReplySubject(result.TicketID, subject), result.TicketID, html.EscapeString(bodyText), result.ReplyText, result.AutoReplied); err != nil {
 			LogOutgoing(logger, "email", from.Address, result.TicketID, "AI", err)
 			processingErr = errors.Join(processingErr, errors.New("email reply failed; message retained unread"))
 			continue
@@ -249,12 +300,22 @@ func emailRequestKey(cfg Config, validity string, uid int) string {
 // CheckEmailCredentials verifies both mailbox login and SMTP authentication
 // before credentials are stored. Connections are TLS-only, matching workers.
 func CheckEmailCredentials(ctx context.Context, imapHost, smtpHost, user, password string) error {
+	if strings.ContainsAny(imapHost+smtpHost+user+password, "\r\n\x00") {
+		return errors.New("mail credentials contain invalid control characters")
+	}
+	quotedUser, err := quoteIMAP(user)
+	if err != nil {
+		return err
+	}
+	quotedPass, err := quoteIMAP(password)
+	if err != nil {
+		return err
+	}
 	session, err := connectIMAP(ctx, imapHost)
 	if err != nil {
 		return err
 	}
-	quote := func(value string) string { return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(value) + `"` }
-	_, loginErr := session.command(ctx, "LOGIN "+quote(user)+" "+quote(password))
+	_, loginErr := session.command(ctx, "LOGIN "+quotedUser+" "+quotedPass)
 	session.cleanup()
 	if loginErr != nil {
 		return loginErr
@@ -382,33 +443,74 @@ func decodeMIMEBody(contentType, transferEncoding string, body io.Reader) (strin
 }
 
 func decodeMIMEBodyDepth(contentType, transferEncoding string, body io.Reader, depth int) (string, error) {
+	plain, htmlText, err := decodeMIMEBodyParts(contentType, transferEncoding, body, depth)
+	if strings.TrimSpace(plain) != "" {
+		return plain, err
+	}
+	if strings.TrimSpace(htmlText) != "" {
+		return stripHTMLToText(htmlText), err
+	}
+	return "", err
+}
+
+var (
+	htmlBlockRe = regexp.MustCompile(`(?is)<(script|style)[^>]*>.*?</(script|style)>`)
+	htmlBreakRe = regexp.MustCompile(`(?i)<(br|/?p|/?div|/?tr|/?li)[^>]*>`)
+	htmlTagRe   = regexp.MustCompile(`(?s)<[^>]+>`)
+)
+
+func stripHTMLToText(input string) string {
+	cleaned := htmlBlockRe.ReplaceAllString(input, " ")
+	cleaned = htmlBreakRe.ReplaceAllString(cleaned, "\n")
+	cleaned = htmlTagRe.ReplaceAllString(cleaned, " ")
+	return html.UnescapeString(cleaned)
+}
+
+func decodeMIMEBodyParts(contentType, transferEncoding string, body io.Reader, depth int) (string, string, error) {
 	if depth > 16 {
-		return "", fmt.Errorf("MIME nesting exceeds limits")
+		return "", "", fmt.Errorf("MIME nesting exceeds limits")
 	}
 	mediaType, params, err := mime.ParseMediaType(contentType)
 	if err != nil {
 		mediaType = "text/plain"
 		params = nil
 	}
+	mediaType = strings.ToLower(strings.TrimSpace(mediaType))
 	if strings.HasPrefix(mediaType, "multipart/") {
-		reader := multipart.NewReader(body, params["boundary"])
+		boundary := params["boundary"]
+		if boundary == "" {
+			return "", "", nil
+		}
+		reader := multipart.NewReader(body, boundary)
+		var fallbackHTML string
 		for {
 			part, nextErr := reader.NextPart()
 			if nextErr == io.EOF {
-				return "", nil
+				return "", fallbackHTML, nil
 			}
 			if nextErr != nil {
-				return "", nextErr
+				return "", fallbackHTML, nextErr
 			}
-			text, partErr := decodeMIMEBodyDepth(part.Header.Get("Content-Type"), part.Header.Get("Content-Transfer-Encoding"), part, depth+1)
+			disp, _, _ := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
+			if strings.EqualFold(disp, "attachment") {
+				part.Close()
+				continue
+			}
+			plain, htmlPart, partErr := decodeMIMEBodyParts(part.Header.Get("Content-Type"), part.Header.Get("Content-Transfer-Encoding"), part, depth+1)
 			part.Close()
 			if partErr != nil {
 				continue
 			}
-			if strings.TrimSpace(text) != "" {
-				return text, nil
+			if strings.TrimSpace(plain) != "" {
+				return plain, fallbackHTML, nil
+			}
+			if fallbackHTML == "" && strings.TrimSpace(htmlPart) != "" {
+				fallbackHTML = htmlPart
 			}
 		}
+	}
+	if mediaType != "text/plain" && mediaType != "text/html" {
+		return "", "", nil
 	}
 	var reader io.Reader = body
 	switch strings.ToLower(strings.TrimSpace(transferEncoding)) {
@@ -419,7 +521,7 @@ func decodeMIMEBodyDepth(contentType, transferEncoding string, body io.Reader, d
 	}
 	data, err := io.ReadAll(io.LimitReader(reader, 4<<20))
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if charset := params["charset"]; charset != "" && !strings.EqualFold(charset, "utf-8") && !strings.EqualFold(charset, "us-ascii") {
 		decoded, decodeErr := decodeCharset(charset, bytes.NewReader(data))
@@ -427,10 +529,17 @@ func decodeMIMEBodyDepth(contentType, transferEncoding string, body io.Reader, d
 			data, err = io.ReadAll(decoded)
 		}
 	}
-	return strings.ToValidUTF8(string(data), "�"), err
+	decodedText := strings.ToValidUTF8(string(data), "\uFFFD")
+	if mediaType == "text/html" {
+		return "", decodedText, err
+	}
+	return decodedText, "", err
 }
 
 func sendEmail(ctx context.Context, cfg Config, to, subject string, ticketID int, originalMessage, replyBody string, isAutoReply bool) error {
+	if strings.ContainsAny(to+cfg.MailUser+cfg.MailPassword+cfg.MailSMTPHost, "\r\n\x00") {
+		return errors.New("email parameters contain invalid control characters")
+	}
 	address, err := mail.ParseAddress(to)
 	if err != nil {
 		return err
@@ -465,9 +574,15 @@ func sendEmail(ctx context.Context, cfg Config, to, subject string, ticketID int
 	if err != nil {
 		return err
 	}
-	encodedSubject := mime.QEncoding.Encode("UTF-8", subject)
+	cleanSubject := strings.NewReplacer("\r", " ", "\n", " ", "\x00", "").Replace(formatReplySubject(ticketID, subject))
+	encodedSubject := mime.QEncoding.Encode("UTF-8", cleanSubject)
+	msgDomain := "flowops.local"
+	if _, d, ok := strings.Cut(from.Address, "@"); ok && strings.TrimSpace(d) != "" && !strings.ContainsAny(d, "\r\n<> ") {
+		msgDomain = strings.TrimSpace(d)
+	}
+	messageID := fmt.Sprintf("<flowops-ticket-%d-%d@%s>", ticketID, time.Now().UnixNano(), msgDomain)
 	htmlBody := FormatEmailHTML(ticketID, originalMessage, replyBody, isAutoReply)
-	message := "From: " + from.String() + "\r\nTo: " + address.String() + "\r\nSubject: " + encodedSubject + "\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=\"UTF-8\"\r\nContent-Transfer-Encoding: base64\r\n\r\n" + base64.StdEncoding.EncodeToString([]byte(htmlBody)) + "\r\n"
+	message := "From: " + from.String() + "\r\nTo: " + address.String() + "\r\nMessage-ID: " + messageID + "\r\nSubject: " + encodedSubject + "\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=\"UTF-8\"\r\nContent-Transfer-Encoding: base64\r\n\r\n" + base64.StdEncoding.EncodeToString([]byte(htmlBody)) + "\r\n"
 	if _, err := io.WriteString(writer, message); err != nil {
 		writer.Close()
 		return err

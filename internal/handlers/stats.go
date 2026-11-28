@@ -57,7 +57,9 @@ func (h *TicketsHandler) Stats(w http.ResponseWriter, r *http.Request) {
 	stats.AIMode, stats.AIProvider, stats.AIModel = h.analyzer.ActiveProvider()
 	stats.SecurityContour = "Маскирование перед внешней моделью"
 	stats.ActiveChannels = []string{"Web"}
-	if h.dispatcher != nil {
+	if h.tenantDispatcher != nil {
+		stats.ActiveChannels = h.tenantDispatcher.EnabledChannels(r.Context(), security.TenantID(r.Context()))
+	} else if h.dispatcher != nil {
 		stats.ActiveChannels = h.dispatcher.EnabledChannels()
 	}
 	// All cards and departmental counts must describe the same PostgreSQL snapshot.
@@ -73,7 +75,7 @@ func (h *TicketsHandler) Stats(w http.ResponseWriter, r *http.Request) {
  AND NOT EXISTS(SELECT 1 FROM ticket_work_sessions w WHERE w.ticket_id=tickets.id AND w.tenant_id=tickets.tenant_id AND (w.running OR w.active_seconds>0))),
 	 COUNT(*) FILTER (WHERE status='assigned_to_operator'),
 	 COUNT(*) FILTER (WHERE status='closed'),
-	 COUNT(*) FILTER (WHERE status IN ('new','awaiting_confirmation','assigned_to_operator','resolved')),
+	 COUNT(*) FILTER (WHERE status IN ('new','awaiting_confirmation','assigned_to_operator','waiting_employee','resolved')),
 	 COUNT(*) FILTER (WHERE status='awaiting_confirmation'),
 	 COALESCE(SUM(pii_masked_count),0),CURRENT_TIMESTAMP FROM tickets WHERE tenant_id=$1`, security.TenantID(r.Context())).Scan(&stats.Total, &stats.AutoResolved, &stats.Assigned, &stats.Closed, &stats.Open, &stats.AwaitingConfirmation, &stats.TotalPIIMasked, &stats.ObservedAt)
 	if err != nil {
@@ -81,7 +83,7 @@ func (h *TicketsHandler) Stats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := tx.Query(r.Context(), `SELECT COALESCE(NULLIF(department,''),'Unassigned'),COUNT(*),
-	 COUNT(*) FILTER (WHERE status IN ('new','awaiting_confirmation','assigned_to_operator','resolved')) FROM tickets WHERE tenant_id=$1 GROUP BY 1`, security.TenantID(r.Context()))
+	 COUNT(*) FILTER (WHERE status IN ('new','awaiting_confirmation','assigned_to_operator','waiting_employee','resolved')) FROM tickets WHERE tenant_id=$1 GROUP BY 1`, security.TenantID(r.Context()))
 	if err != nil {
 		writeError(w, 500, "failed to load department stats")
 		return

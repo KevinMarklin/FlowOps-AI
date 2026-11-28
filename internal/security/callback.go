@@ -120,6 +120,12 @@ func (c *Callbacks) dialContext(ctx context.Context, network, address string) (n
 	return nil, errors.New("callback connection failed")
 }
 
+// IsPublicIP reports whether ip is a globally routable unicast address,
+// blocking loopback, private RFC1918, link-local/metadata, CGNAT, and reserved ranges.
+func IsPublicIP(ip netip.Addr) bool {
+	return publicCallbackIP(ip)
+}
+
 func publicCallbackIP(ip netip.Addr) bool {
 	ip = ip.Unmap()
 	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {

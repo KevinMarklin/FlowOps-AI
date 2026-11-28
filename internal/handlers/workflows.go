@@ -101,7 +101,15 @@ func (h *TicketsHandler) WorkflowDefinitions(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	defer tx.Rollback(r.Context())
-	if d.Revision == 0 {
+	if r.Method == http.MethodPost && d.Revision != 0 {
+		writeError(w, 400, "Для создания процесса версия должна быть 0")
+		return
+	}
+	if r.Method == http.MethodPut && d.Revision <= 0 {
+		writeError(w, 400, "Для обновления процесса укажите актуальную версию")
+		return
+	}
+	if r.Method == http.MethodPost {
 		_, err = tx.Exec(r.Context(), `INSERT INTO workflow_definitions(tenant_id,id,name,active,definition) VALUES($1,$2,$3,$4,$5)`, tenant, d.ID, strings.TrimSpace(d.Name), d.Active, raw)
 	} else {
 		tag, updateErr := tx.Exec(r.Context(), `UPDATE workflow_definitions SET name=$3,active=$4,definition=$5,revision=revision+1 WHERE tenant_id=$1 AND id=$2 AND revision=$6`, tenant, d.ID, strings.TrimSpace(d.Name), d.Active, raw, d.Revision)
@@ -251,7 +259,7 @@ func (h *TicketsHandler) WorkflowTasks(w http.ResponseWriter, r *http.Request) {
 	}
 	tenant := p.TenantID
 	if r.Method == "GET" {
-		rows, err := h.db.Query(r.Context(), `SELECT a.id,a.run_id,a.node_id,a.ticket_id,a.kind,a.title,a.assignee_id,a.state,a.created_at,(flowops_ticket_visible(t.tenant_id,$2,t.department,t.requester_id,t.id) AND ($4<>'employee' OR t.requester_id=$2)) FROM workflow_tasks a JOIN tickets t ON t.id=a.ticket_id AND t.tenant_id=a.tenant_id WHERE a.tenant_id=$1 AND ($3 OR a.assignee_id=$2) AND (a.assignee_id=$2 OR flowops_ticket_visible(t.tenant_id,$2,t.department,t.requester_id,t.id)) ORDER BY a.id DESC LIMIT 100`, tenant, p.ID, p.Role == "admin", p.Role)
+		rows, err := h.db.Query(r.Context(), `SELECT a.id,a.run_id,a.node_id,a.ticket_id,a.kind,a.title,a.assignee_id,a.state,a.created_at,((($4 IN ('admin','operator')) AND flowops_ticket_visible(t.tenant_id,$2,t.department,t.requester_id,t.id)) OR ($4='employee' AND t.requester_id=$2)) FROM workflow_tasks a JOIN tickets t ON t.id=a.ticket_id AND t.tenant_id=a.tenant_id WHERE a.tenant_id=$1 AND ($3 OR a.assignee_id=$2 OR ($4='operator' AND a.assignee_id='' AND flowops_ticket_visible(t.tenant_id,$2,t.department,t.requester_id,t.id))) AND (a.assignee_id=$2 OR flowops_ticket_visible(t.tenant_id,$2,t.department,t.requester_id,t.id)) ORDER BY a.id DESC LIMIT 100`, tenant, p.ID, p.Role == "admin", p.Role)
 		if err != nil {
 			writeError(w, 503, "Не удалось загрузить задачи")
 			return
@@ -299,7 +307,7 @@ func (h *TicketsHandler) WorkflowTasks(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	// Lock the run before its task, matching the worker lock order.
 	var run string
-	if err = tx.QueryRow(r.Context(), `SELECT a.run_id FROM workflow_tasks a JOIN tickets t ON t.id=a.ticket_id AND t.tenant_id=a.tenant_id WHERE a.tenant_id=$1 AND a.id=$2 AND ($4 OR a.assignee_id=$3) AND (a.assignee_id=$3 OR flowops_ticket_visible(t.tenant_id,$3,t.department,t.requester_id,t.id))`, tenant, task, p.ID, p.Role == "admin").Scan(&run); err != nil {
+	if err = tx.QueryRow(r.Context(), `SELECT a.run_id FROM workflow_tasks a JOIN tickets t ON t.id=a.ticket_id AND t.tenant_id=a.tenant_id WHERE a.tenant_id=$1 AND a.id=$2 AND ($4 OR a.assignee_id=$3 OR ($5='operator' AND a.assignee_id='' AND flowops_ticket_visible(t.tenant_id,$3,t.department,t.requester_id,t.id))) AND (a.assignee_id=$3 OR flowops_ticket_visible(t.tenant_id,$3,t.department,t.requester_id,t.id))`, tenant, task, p.ID, p.Role == "admin", p.Role).Scan(&run); err != nil {
 		writeError(w, 404, "Задача не найдена")
 		return
 	}
@@ -330,7 +338,7 @@ func (h *TicketsHandler) WorkflowTasks(w http.ResponseWriter, r *http.Request) {
 	if input.Action == "reject" {
 		next = "rejected"
 	}
-	if _, err = tx.Exec(r.Context(), `UPDATE workflow_tasks SET state=$3,actor=$4,completed_at=NOW() WHERE tenant_id=$1 AND id=$2`, tenant, task, next, p.ID); err != nil {
+	if _, err = tx.Exec(r.Context(), `UPDATE workflow_tasks SET state=$3,actor=$4,assignee_id=CASE WHEN assignee_id='' THEN $4 ELSE assignee_id END,completed_at=NOW() WHERE tenant_id=$1 AND id=$2`, tenant, task, next, p.ID); err != nil {
 		writeError(w, 503, "Не удалось сохранить решение")
 		return
 	}

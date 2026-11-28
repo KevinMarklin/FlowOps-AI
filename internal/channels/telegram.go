@@ -150,6 +150,9 @@ func runTelegram(ctx context.Context, tenantID, token string, builderConfig sett
 	setupCancel()
 	var offset int64
 	client := &http.Client{Timeout: 40 * time.Second, CheckRedirect: rejectChannelRedirect}
+	if statusUpdate != nil {
+		statusUpdate("telegram", "starting", "")
+	}
 	for ctx.Err() == nil {
 		drafts.intake.purgeExpired()
 		values := url.Values{"timeout": {"30"}, "allowed_updates": {`["message","callback_query"]`}}
@@ -157,9 +160,6 @@ func runTelegram(ctx context.Context, tenantID, token string, builderConfig sett
 			values.Set("offset", strconv.FormatInt(offset, 10))
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.telegram.org/bot"+token+"/getUpdates?"+values.Encode(), nil)
-		if statusUpdate != nil {
-			statusUpdate("telegram", "starting", "")
-		}
 		if err == nil {
 			var resp *http.Response
 			resp, err = client.Do(req)

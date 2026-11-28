@@ -1,6 +1,9 @@
 package main
 
-import "net/http"
+import (
+	"net/http"
+	"strconv"
+)
 
 // Only known page routes serve the application shell. Unknown paths keep 404.
 var sectionPaths = []string{
@@ -9,15 +12,32 @@ var sectionPaths = []string{
 	"/settings/connections", "/settings/communication", "/settings/import", "/settings/preview", "/settings/widget", "/settings/api",
 }
 
+func serveShell(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	http.ServeFile(w, r, "web/index.html")
+}
+
 func registerSectionRoutes(mux *http.ServeMux) {
 	for _, path := range sectionPaths {
-		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != path {
+		p := path
+		handler := func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != p && r.URL.Path != p+"/" {
 				http.NotFound(w, r)
 				return
 			}
-			w.Header().Set("Cache-Control", "no-store")
-			http.ServeFile(w, r, "web/index.html")
-		})
+			serveShell(w, r)
+		}
+		mux.HandleFunc("GET "+p, handler)
+		mux.HandleFunc("GET "+p+"/{$}", handler)
 	}
+	ticketHandler := func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.Atoi(r.PathValue("id"))
+		if err != nil || id <= 0 {
+			http.NotFound(w, r)
+			return
+		}
+		serveShell(w, r)
+	}
+	mux.HandleFunc("GET /tickets/{id}", ticketHandler)
+	mux.HandleFunc("GET /tickets/{id}/{$}", ticketHandler)
 }

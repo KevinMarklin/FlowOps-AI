@@ -24,6 +24,12 @@ type Document struct {
 	Kind          string
 	IncidentState string
 	ExpiresAt     *time.Time
+	UpdatedAt     time.Time
+}
+
+type ScoredDocument struct {
+	Document Document
+	Score    int
 }
 
 type Base struct {
@@ -253,7 +259,7 @@ func (b *Base) ReplaceWithOptions(filename, department, title string, keywords [
 		if err := os.Rename(tmpName, old.Path); err != nil {
 			return Document{}, fmt.Errorf("replace knowledge document: %w", err)
 		}
-		doc := Document{Path: old.Path, Filename: old.Filename, Department: department, Title: strings.TrimSpace(title), Keywords: append([]string(nil), keywords...), Content: body, Kind: kind, IncidentState: state, ExpiresAt: expiresAt}
+		doc := Document{Path: old.Path, Filename: old.Filename, Department: department, Title: strings.TrimSpace(title), Keywords: append([]string(nil), keywords...), Content: body, Kind: kind, IncidentState: state, ExpiresAt: expiresAt, UpdatedAt: time.Now().UTC()}
 		b.documents[i] = doc
 		doc.Keywords = append([]string(nil), doc.Keywords...)
 		return doc, nil
@@ -299,7 +305,7 @@ func (b *Base) AddWithOptions(department, title string, keywords []string, conte
 		return Document{}, fmt.Errorf("save knowledge document: %w", err)
 	}
 	slog.Info("knowledge document added", "filename", filename, "department", department)
-	document := Document{Path: filepath.ToSlash(path), Filename: filename, Department: department, Title: title, Keywords: cleanKeywords, Content: "# " + title + "\n\n" + content, Kind: kind, IncidentState: state, ExpiresAt: expiresAt}
+	document := Document{Path: filepath.ToSlash(path), Filename: filename, Department: department, Title: title, Keywords: cleanKeywords, Content: "# " + title + "\n\n" + content, Kind: kind, IncidentState: state, ExpiresAt: expiresAt, UpdatedAt: time.Now().UTC()}
 	b.mu.Lock()
 	b.documents = append(b.documents, document)
 	sort.Slice(b.documents, func(i, j int) bool { return b.documents[i].Path < b.documents[j].Path })
@@ -395,6 +401,25 @@ func (b *Base) Delete(filename string) error {
 }
 
 func (b *Base) FindRelevant(text, department string) *Document {
+	candidates := b.FindCandidates(text, department)
+	bestIndex, bestScore := -1, 0
+	for i, c := range candidates {
+		if c.Score > bestScore {
+			bestIndex, bestScore = i, c.Score
+		}
+	}
+	if bestIndex < 0 {
+		return nil
+	}
+	copy := candidates[bestIndex].Document
+	copy.Keywords = append([]string(nil), copy.Keywords...)
+	return &copy
+}
+
+// FindCandidates returns all validated, department-eligible documents along with
+// their lexical relevance score. Callers may rerank candidates semantically while
+// preserving the deterministic lexical match as fallback.
+func (b *Base) FindCandidates(text, department string) []ScoredDocument {
 	_ = b.PurgeExpired()
 	query := strings.ToLower(text)
 	query, _, _ = strings.Cut(query, "\nуточнения пропущены:")
@@ -403,37 +428,28 @@ func (b *Base) FindRelevant(text, department string) *Document {
 	department = NormalizeDepartment(department)
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	bestIndex, bestScore := -1, 0
-	for i, document := range b.documents {
+	result := make([]ScoredDocument, 0, len(b.documents))
+	for _, document := range b.documents {
 		if security.ValidateKnowledge(document.Title, document.Keywords, document.Content) != nil {
 			continue
 		}
 		if !isUnassigned && document.Department != "General" && document.Department != "" && document.Department != department {
 			continue
 		}
-		if !matchesBuiltinTopic(document.Filename, query) {
-			continue
-		}
-		if isDefinitionRequest(query) && !explainsRequestedTopic(document, query, queryWords) {
-			continue
-		}
 		score := 0
-		for _, term := range append(append([]string{}, document.Keywords...), strings.Fields(strings.ToLower(document.Title))...) {
-			term = strings.Trim(term, ".,!?():;\"'")
-			if len([]rune(term)) >= 3 && !isStopWord(term) && matchesTerm(query, queryWords, strings.ToLower(term)) {
-				score++
+		if matchesBuiltinTopic(document.Filename, query) && (!isDefinitionRequest(query) || explainsRequestedTopic(document, query, queryWords)) {
+			for _, term := range append(append([]string{}, document.Keywords...), strings.Fields(strings.ToLower(document.Title))...) {
+				term = strings.Trim(term, ".,!?():;\"'")
+				if len([]rune(term)) >= 3 && !isStopWord(term) && matchesTerm(query, queryWords, strings.ToLower(term)) {
+					score++
+				}
 			}
 		}
-		if score > bestScore {
-			bestIndex, bestScore = i, score
-		}
+		copied := document
+		copied.Keywords = append([]string(nil), document.Keywords...)
+		result = append(result, ScoredDocument{Document: copied, Score: score})
 	}
-	if bestIndex < 0 {
-		return nil
-	}
-	copy := b.documents[bestIndex]
-	copy.Keywords = append([]string(nil), copy.Keywords...)
-	return &copy
+	return result
 }
 
 func matchesTerm(query string, words []string, term string) bool {
@@ -539,9 +555,13 @@ func loadDocument(path string) (Document, error) {
 	if err != nil {
 		return Document{}, fmt.Errorf("read knowledge document %s: %w", path, err)
 	}
+	var updatedAt time.Time
+	if info, statErr := os.Stat(path); statErr == nil {
+		updatedAt = info.ModTime().UTC()
+	}
 	content := strings.ReplaceAll(string(data), "\r\n", "\n")
 	filename := filepath.Base(path)
-	document := Document{Path: filepath.ToSlash(path), Filename: filename, Department: departmentFromFilename(filename), Title: titleFromMarkdown(content, filename), Content: content, Kind: "permanent", IncidentState: "active"}
+	document := Document{Path: filepath.ToSlash(path), Filename: filename, Department: departmentFromFilename(filename), Title: titleFromMarkdown(content, filename), Content: content, Kind: "permanent", IncidentState: "active", UpdatedAt: updatedAt}
 	if strings.HasPrefix(content, "---\n") {
 		parts := strings.SplitN(content, "\n---\n", 2)
 		if len(parts) == 2 {
