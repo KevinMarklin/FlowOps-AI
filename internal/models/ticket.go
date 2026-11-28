@@ -32,6 +32,7 @@ type Ticket struct {
 }
 
 type TicketMessage struct {
+	DisplayBody   string    `json:"display_body,omitempty"`
 	ID            int64     `json:"id"`
 	Role          string    `json:"role"`
 	Body          string    `json:"body"`

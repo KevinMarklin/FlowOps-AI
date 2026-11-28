@@ -101,7 +101,16 @@ func (h *TicketsHandler) readDialogue(ctx context.Context, id int, a dialogueAct
 	if err != nil {
 		return t, err
 	}
-	return t, tx.Commit(ctx)
+	if err = tx.Commit(ctx); err != nil {
+		return t, err
+	}
+	for i := range t.Messages {
+		if t.Messages[i].Role == "employee" && t.Messages[i].Body == t.RawText {
+			t.Messages[i].DisplayBody = h.requesterMessage(ctx, t)
+			break
+		}
+	}
+	return t, nil
 }
 
 func (h *TicketsHandler) Messages(w http.ResponseWriter, r *http.Request) {

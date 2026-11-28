@@ -1,6 +1,8 @@
 package database
 
 const ConversationsSchema = `
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS requester_message TEXT NOT NULL DEFAULT '';
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS requester_message_version INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE tickets ADD COLUMN IF NOT EXISTS requester_closed BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE TABLE IF NOT EXISTS ticket_messages (
  id BIGSERIAL PRIMARY KEY,

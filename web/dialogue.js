@@ -112,7 +112,7 @@
       if(!row){
         row=document.createElement('article');row.dataset.messageId=message.id;row.className=`dialogue-message dialogue-${message.role}`;
         const role={employee:'Сотрудник',assistant:'Помощник · ответ по регламенту',operator:'Специалист',system:'Статус'}[message.role]||'Сообщение';
-        const visibleBody=message.role==='employee' ? (api().originalRequestText?.(message.body) ?? message.body) : message.body;
+        const visibleBody=message.role==='employee' ? (message.display_body || message.body) : message.body;
         const body=message.role==='assistant'?api().regulation(visibleBody):escape(visibleBody);
         row.innerHTML=`<header><strong>${role}</strong><time datetime="${escape(message.created_at)}">${escape(new Date(message.created_at).toLocaleString('ru-RU'))}</time></header><div class="dialogue-body">${body}</div>`;
         if(!view.operator&&api().canRate()&&['assistant','operator'].includes(message.role)){
@@ -121,6 +121,7 @@
           row.append(rating);
         }
       }
+      if(message.role==='employee'&&message.display_body)row.querySelector('.dialogue-body').textContent=message.display_body;
       if(row!==cursor)list.insertBefore(row,cursor);else cursor=cursor.nextElementSibling;
       if(view.operator&&message.rating){let rating=row.querySelector('[data-employee-rating]');if(!rating){rating=document.createElement('p');rating.dataset.employeeRating='';rating.className='field-help';row.append(rating);}rating.textContent=`Оценка сотрудника: ${message.rating}/5${message.rating_comment?` · ${message.rating_comment}`:''}`;}
     }
