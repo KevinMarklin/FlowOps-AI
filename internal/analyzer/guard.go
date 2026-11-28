@@ -178,15 +178,9 @@ func reviewResult(reason string) Result {
 // model citations or PII from the knowledge base to a different employee.
 func (a *Analyzer) attachSafeAnswer(ctx context.Context, result Result, rawText string, configs ...settings.BuilderConfig) Result {
 	result.RAGAnswer = nil
+	result.AnswerSource = ""
 	if security.CheckPromptInput(rawText, security.MaxTicketBytes) != "" {
 		return reviewResult("unsafe_ticket")
-	}
-	// A full regulation is not an adapted next step. When the employee reports
-	// failed attempts, leave resolution to a specialist rather than replaying
-	// instructions already tried or claiming that a matching topic solved it.
-	if reportsFailedAttempts(rawText) {
-		result.AutoResolve = false
-		return result
 	}
 	base, err := a.TenantKnowledge(ctx)
 	if err != nil {
@@ -225,8 +219,22 @@ func (a *Analyzer) attachSafeAnswer(ctx context.Context, result Result, rawText 
 	if security.MaskPII(doc.Content).MaskedCount > 0 {
 		return reviewResult("knowledge_contains_personal_data")
 	}
+	if answer, attempted := a.selectGroundedAnswer(ctx, rawText, doc); attempted {
+		result.RAGAnswer = answer
+		if answer != nil {
+			result.AnswerSource = doc.Filename
+		}
+		return result
+	}
+	// Without a model, replaying a whole regulation after reported failures
+	// would repeat completed steps instead of adapting the next action.
+	if reportsFailedAttempts(rawText) {
+		result.AutoResolve = false
+		return result
+	}
 	answer := strings.TrimSpace(doc.Content) + "\n\n" + prettySource(doc)
 	result.RAGAnswer = &answer
+	result.AnswerSource = doc.Filename
 	return result
 }
 

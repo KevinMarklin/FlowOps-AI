@@ -49,7 +49,7 @@ type importedArticle struct {
 	Content    string   `json:"content_markdown"`
 }
 
-const smartImportPrompt = `Ты аккуратный редактор корпоративной базы знаний. Разбей входной текст на 1–10 атомарных, самодостаточных статей: вопрос-ответ или пошаговая инструкция. Пиши строго на русском языке. Не добавляй фактов, которых нет в исходнике. Верни только JSON-массив объектов со строковыми полями title, department, content_markdown и массивом keywords. Не включай персональные данные или плейсхолдеры маскирования как реальные данные.`
+const smartImportPrompt = `Ты аккуратный редактор корпоративной базы знаний. Разбей входной текст на 1–10 атомарных, самодостаточных статей: вопрос-ответ или пошаговая инструкция. Пиши строго на русском языке. Не добавляй фактов, которых нет в исходнике. Верни только JSON-объект {"articles":[...]}: массив articles содержит объекты со строковыми полями title, department, content_markdown и массивом keywords. Не включай персональные данные или плейсхолдеры маскирования как реальные данные.`
 
 func (h *SmartHandler) SmartImport(w http.ResponseWriter, r *http.Request) {
 	base, err := h.base.TenantBase(security.TenantID(r.Context()))
@@ -140,7 +140,15 @@ func (h *SmartHandler) generateArticles(ctx context.Context, text, department st
 	}
 	var articles []importedArticle
 	answer = strings.TrimSpace(strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(answer), "```"), "```json"))
-	if err := json.Unmarshal([]byte(answer), &articles); err != nil || len(articles) < 1 || len(articles) > 10 {
+	var envelope struct {
+		Articles []importedArticle `json:"articles"`
+	}
+	if err := json.Unmarshal([]byte(answer), &envelope); err == nil {
+		articles = envelope.Articles
+	} else if err := json.Unmarshal([]byte(answer), &articles); err != nil {
+		return nil, true, fmt.Errorf("invalid structured article response")
+	}
+	if len(articles) < 1 || len(articles) > 10 {
 		return nil, true, fmt.Errorf("invalid structured article response")
 	}
 	return articles, true, nil

@@ -2,6 +2,7 @@ package channels
 
 import (
 	"context"
+	"flowops-ai/internal/intake"
 	"flowops-ai/internal/models"
 	"fmt"
 	"strings"
@@ -10,7 +11,7 @@ import (
 )
 
 func TestTelegramUniversityConversation(t *testing.T) {
-	drafts := newTelegramDrafts()
+	drafts := newFixtureTelegramDrafts()
 	drafts.open(17)
 	var saved []models.IngestRequest
 	ingest := func(_ context.Context, r models.IngestRequest) (IngestResult, error) {
@@ -70,7 +71,7 @@ func TestTelegramUniversityConversation(t *testing.T) {
 	}
 }
 func TestBotDraftRetriesKeepOriginalAndRejectCommandsAsData(t *testing.T) {
-	d := newIntakeDrafts()
+	d := newFixtureIntakeDrafts()
 	draft, q := d.advance(1, "Не могу войти в личный кабинет", "original-key")
 	if draft == nil || q == "" {
 		t.Fatal("missing question")
@@ -87,7 +88,7 @@ func TestBotDraftRetriesKeepOriginalAndRejectCommandsAsData(t *testing.T) {
 	if q != "" || retry.Key != "original-key" || retry.Message != "Не могу войти в личный кабинет" {
 		t.Fatal("retry changed payload")
 	}
-	other := newIntakeDrafts()
+	other := newFixtureIntakeDrafts()
 	if other.get(1) != nil {
 		t.Fatal("bot worker isolation failed")
 	}
@@ -99,7 +100,7 @@ func TestBotDraftRetriesKeepOriginalAndRejectCommandsAsData(t *testing.T) {
 }
 
 func TestTelegramVPNClarificationPreservesOriginalRequest(t *testing.T) {
-	drafts := newTelegramDrafts()
+	drafts := newFixtureTelegramDrafts()
 	drafts.open(17)
 	var saved []models.IngestRequest
 	var screen string
@@ -137,5 +138,36 @@ func TestTelegramVPNClarificationPreservesOriginalRequest(t *testing.T) {
 	}
 	if drafts.waiting(17) || drafts.intake.get(17) != nil {
 		t.Fatal("completed draft retained")
+	}
+}
+
+// Transport/state-machine fixtures deliberately inject the old deterministic
+// evaluator. Production workers obtain their plan from BotIntakePlan instead.
+func newFixtureIntakeDrafts() *intakeDrafts {
+	d := newIntakeDrafts()
+	d.planFn = func(_ int64, message string, details intake.Details) intake.Plan {
+		return intake.Evaluate(message, details)
+	}
+	return d
+}
+func newFixtureTelegramDrafts() *telegramDrafts {
+	d := newTelegramDrafts()
+	d.intake = newFixtureIntakeDrafts()
+	return d
+}
+
+type fixtureIntakeService struct{ *employeeServiceFake }
+
+func (s *fixtureIntakeService) BotIntakePlan(_ context.Context, _ string, message string, details intake.Details) intake.Plan {
+	return intake.Evaluate(message, details)
+}
+
+func TestUnavailableBotPlannerDoesNotInventQuestions(t *testing.T) {
+	d := newIntakeDrafts()
+	for _, message := range []string{"Не работает проектор", "Не могу войти в личный кабинет", "Нужен отчёт о выдачах"} {
+		plan := d.plan(7, message, intake.Details{})
+		if !plan.Ready || len(plan.Fields) != 0 || plan.Source != "unavailable" {
+			t.Fatalf("backend invented canned questions without a model planner: %+v", plan)
+		}
 	}
 }

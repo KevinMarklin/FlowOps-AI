@@ -215,7 +215,11 @@ func employeeTicketScreen(ticket models.Ticket, page int) telegramScreen {
 		detail = "Переписка обращения:\n"
 		for _, message := range ticket.Messages {
 			label := map[string]string{"employee": "Вы", "assistant": "Помощник", "operator": "Специалист", "system": "Статус"}[message.Role]
-			detail += "\n" + label + ":\n" + stripKnowledgeSource(message.Body) + "\n"
+			body := message.Body
+			if message.DisplayBody != "" {
+				body = message.DisplayBody
+			}
+			detail += "\n" + label + ":\n" + stripKnowledgeSource(body) + "\n"
 		}
 	}
 	if len(ticket.Messages) == 0 && ticket.OperatorReply != nil && strings.TrimSpace(*ticket.OperatorReply) != "" {

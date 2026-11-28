@@ -106,3 +106,33 @@ func TestSupportIntakeReusesFactsAndHonorsBudget(t *testing.T) {
 		t.Fatal("answered generic question repeated")
 	}
 }
+
+func TestKnownFactsReuseAlphanumericErrorAndCompletedAction(t *testing.T) {
+	for _, code := range []string{"SYNC-42", "ERR42", "0x80070005", "809"} {
+		known := KnownDetails("Ошибка "+code+". Перезапуск уже выполнил, он не помог.", Details{})
+		if !strings.Contains(known.Symptom, code) || known.Tried == "" {
+			t.Fatalf("facts lost for %s: %+v", code, known)
+		}
+	}
+}
+
+func TestDynamicClarificationAnswersAreValidatedAndPreserved(t *testing.T) {
+	field := Field{Key: "ai_1234567890abcdef", Label: "В каком формате нужна выписка?"}
+	details := Details{}
+	SetAnswer(&details, field, "Электронный")
+	if err := Validate("Хочу получить выписку", details); err != nil {
+		t.Fatal(err)
+	}
+	if Value(details, field.Key) != "Электронный" || !strings.Contains(Compose("Хочу получить выписку", details), field.Label+" Электронный") {
+		t.Fatal("dynamic context lost", details)
+	}
+	bad := details
+	bad.Answers = append(append([]Answer{}, details.Answers...), details.Answers[0])
+	if Validate("Выписка", bad) == nil {
+		t.Fatal("duplicate question ID accepted")
+	}
+	bad = Details{Answers: []Answer{{Key: "priority", Question: "Приоритет?", Answer: "high"}}}
+	if Validate("Выписка", bad) == nil {
+		t.Fatal("arbitrary control field accepted")
+	}
+}

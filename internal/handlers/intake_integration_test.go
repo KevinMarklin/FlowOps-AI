@@ -17,6 +17,12 @@ func TestUniversityContextPersistsAndRetriesDoNotDuplicate(t *testing.T) {
 	db := replyTestDB(t)
 	base, _ := knowledge.Load(t.TempDir())
 	h := NewTicketsHandler(db, slog.New(slog.NewTextHandler(io.Discard, nil)), analyzer.New(base))
+	h.structuredGenerator = func(_ context.Context, system, text string) (string, bool, error) {
+		if strings.Contains(text, "аудитория 313") {
+			return `{"ready":true,"fields":[]}`, true, nil
+		}
+		return `{"ready":false,"fields":[{"label":"Что именно происходит с проектором?","hint":""}]}`, true, nil
+	}
 	ctx := security.WithPrincipal(context.Background(), security.Principal{ID: "employee-1", TenantID: "default", Role: "employee", Email: "synthetic@example.org"})
 	call := func(body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("POST", "/api/tickets", strings.NewReader(body))

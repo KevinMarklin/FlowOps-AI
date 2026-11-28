@@ -87,7 +87,8 @@ func (d *intakeDrafts) advance(chat int64, text, key string) (*intakeDraft, stri
 			v.seenMessageKeys[key] = true
 		} else if len(plan.Fields) > 0 {
 			next := v.Details
-			intake.Set(&next, plan.Fields[0].Key, text)
+			next.Answers = append([]intake.Answer(nil), v.Details.Answers...)
+			intake.SetAnswer(&next, plan.Fields[0], text)
 			if err := intake.Validate(v.Message, next); err != nil {
 				return v, err.Error() + "\nОтправьте короткий ответ или /skip."
 			}
@@ -146,5 +147,5 @@ func (d *intakeDrafts) plan(chat int64, message string, details intake.Details) 
 	if d.planFn != nil {
 		return d.planFn(chat, message, details)
 	}
-	return intake.Evaluate(message, details)
+	return intake.Plan{Kind: "contextual", Source: "unavailable", Title: "Обращение готово к передаче специалисту", Fields: []intake.Field{}, Ready: true}
 }

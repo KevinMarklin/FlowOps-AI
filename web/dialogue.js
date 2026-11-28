@@ -51,11 +51,14 @@
 
   function open(id,operator=false) {
     if (!api()?.identity()) return;
+    const detail=document.querySelector('#ticket-detail.active');
+    if(detail && !operator && ['admin','operator'].includes(api()?.role())) return;
+    if(detail)for(const other of views.values()){if(other.operator!==operator)other.root.hidden=true;}
     const root=mount(operator), view=views.get(root.id); id=Number(id);
     if(view.id!==id){
       if(view.id)view.drafts.set(view.id,root.querySelector('[data-dialogue-form] textarea').value);
       view.id=id;view.version++;view.messages.clear();view.loading=false;view.sending=false;view.readCursor=-1;
-      root.querySelector('[data-dialogue-form] button').disabled=false;
+      root.querySelector('[data-dialogue-form] button[type="submit"]').disabled=false;
       root.querySelectorAll('[data-dialogue-decision]').forEach(button=>button.disabled=false);
       root.querySelector('[data-dialogue-messages]').replaceChildren();
       root.querySelector('textarea').value=view.drafts.get(id)||'';
@@ -65,7 +68,6 @@
       root.querySelector('[data-dialogue-older]').hidden=true;
       error(view,'');
     }
-    const detail=document.querySelector('#ticket-detail.active');
     if(detail)detail.querySelector('#ticket-detail-content').prepend(root);
     else if(operator)document.querySelector('#ticket-list').before(root);
     else document.querySelector('#analysis-result').after(root);
@@ -112,7 +114,8 @@
       if(!row){
         row=document.createElement('article');row.dataset.messageId=message.id;row.className=`dialogue-message dialogue-${message.role}`;
         const role={employee:'Сотрудник',assistant:'Помощник · ответ по регламенту',operator:'Специалист',system:'Статус'}[message.role]||'Сообщение';
-        const body=message.role==='assistant'?api().regulation(message.body):escape(message.body);
+        const visibleBody=message.role==='employee' ? (message.display_body || message.body) : message.body;
+        const body=message.role==='assistant'?api().regulation(visibleBody):escape(visibleBody);
         row.innerHTML=`<header><strong>${role}</strong><time datetime="${escape(message.created_at)}">${escape(new Date(message.created_at).toLocaleString('ru-RU'))}</time></header><div class="dialogue-body">${body}</div>`;
         if(!view.operator&&api().canRate()&&['assistant','operator'].includes(message.role)){
           const rating=document.createElement('details');rating.className='answer-rating';
@@ -120,6 +123,7 @@
           row.append(rating);
         }
       }
+      if(message.role==='employee'&&message.display_body)row.querySelector('.dialogue-body').textContent=message.display_body;
       if(row!==cursor)list.insertBefore(row,cursor);else cursor=cursor.nextElementSibling;
       if(view.operator&&message.rating){let rating=row.querySelector('[data-employee-rating]');if(!rating){rating=document.createElement('p');rating.dataset.employeeRating='';rating.className='field-help';row.append(rating);}rating.textContent=`Оценка сотрудника: ${message.rating}/5${message.rating_comment?` · ${message.rating_comment}`:''}`;}
     }
@@ -132,7 +136,7 @@
     const input=view.root.querySelector('[data-dialogue-form] textarea'), body=input.value.trim();if(!body)return;
     const version=view.version,generation=api().generation(),identity=api().identity(),id=view.id;
     let request=view.pending.get(id);if(request?.body!==body){request={body,client_message_id:key()};view.pending.set(id,request);}
-    view.sending=true;view.root.querySelector('[data-dialogue-form] button').disabled=true;error(view,'');
+    view.sending=true;view.root.querySelector('[data-dialogue-form] button[type="submit"]').disabled=true;error(view,'');
     try{
       const data=await api().request(`/api/tickets/${id}/messages`,{method:'POST',body:JSON.stringify(request)});
       if(!current(view,version,generation,identity))return;
@@ -140,7 +144,7 @@
       data.messages.forEach(message=>view.messages.set(message.id,message));render(view,data);
       api().notify('Сообщение сохранено');
     }catch(err){if(current(view,version,generation,identity))error(view,`${err.message} Текст сохранён — повторите отправку.`);}
-    finally{if(current(view,version,generation,identity)){view.sending=false;view.root.querySelector('[data-dialogue-form] button').disabled=false;}}
+    finally{if(current(view,version,generation,identity)){view.sending=false;view.root.querySelector('[data-dialogue-form] button[type="submit"]').disabled=false;}}
   }
 
   async function decision(view,button){

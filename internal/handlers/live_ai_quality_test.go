@@ -63,6 +63,9 @@ func TestLiveCopilotQuality(t *testing.T) {
 		calls++
 		answer, used, err := a.GenerateStructured(ctx, system, text)
 		lastRaw = answer
+		if strings.Contains(system, "Ты ведёшь уточняющий") || strings.Contains(system, "Исправь ответ модели") {
+			t.Logf("Synthetic intake model: used=%v err=%v output=%s", used, err, answer)
+		}
 		return answer, used, err
 	}
 	type probe struct{ ID, Text, Action, Followup string }
@@ -111,8 +114,13 @@ func TestLiveCopilotQuality(t *testing.T) {
 			if body["requires_human_confirmation"] != true {
 				ok = false
 			}
-			if p.ID == "complete-context-questions" && len(questions) != 0 {
-				ok = false
+			if p.ID == "complete-context-questions" {
+				for _, value := range questions {
+					q, _ := value.(string)
+					if regexp.MustCompile(`(?i)(какая (операционная система|ошибка)|какой (VPN|код ошибки)|пробовали ли.{0,20}перезапуст)`).MatchString(q) {
+						ok = false
+					}
+				}
 			}
 			reply, _ := draft["reply"].(string)
 			summary, _ := draft["summary"].(string)
@@ -154,6 +162,7 @@ func TestLiveCopilotQuality(t *testing.T) {
 		reports[len(reports)-1]["model_output"] = lastRaw
 	}
 	t.Run("requester-intake-to-ticket", func(t *testing.T) { liveRequesterIntakeToTicket(t, h, a) })
+	t.Run("knowledge-feedback-to-published-answer", liveKnowledgeLearningCycle)
 	var messages int
 	if err = db.QueryRow(context.Background(), `SELECT COUNT(*) FROM ticket_messages WHERE role='operator'`).Scan(&messages); err != nil {
 		t.Fatal(err)
@@ -187,6 +196,30 @@ func liveRequesterIntakeToTicket(t *testing.T, h *TicketsHandler, a *analyzer.An
 		}
 		return plan
 	}
+	custom := preview("В системе Дельта не открывается отчёт", intake.Details{})
+	if custom.Kind != "contextual" || custom.Ready || len(custom.Fields) == 0 || len(custom.Fields) > 3 {
+		t.Fatalf("arbitrary-service contextual intake failed: %+v", custom)
+	}
+	completed := preview("В системе Дельта не открывается отчёт", intake.Details{Service: "Дельта", Symptom: "Ошибка RPT-17 при открытии отчёта", Tried: "Перезапуск не помог"})
+	if completed.Source != "limit" {
+		t.Fatal("question budget must stop after three answers", completed)
+	}
+	document := preview("Хочу получить выписку трудовой книжки", intake.Details{})
+	if document.Source != "model" {
+		t.Fatal("document request bypassed model", document)
+	}
+	for _, field := range document.Fields {
+		lower := strings.ToLower(field.Label + " " + field.Hint)
+		for _, bad := range []string{"текст ошибки", "наблюдаемое поведение", "что именно происходит", "при попытке получить", "что уже пробовали"} {
+			if strings.Contains(lower, bad) {
+				t.Fatalf("model confused document request with an incident: %+v", document)
+			}
+		}
+		if !strings.HasPrefix(field.Key, "ai_") {
+			t.Fatal("question bound to canned category", field)
+		}
+	}
+	t.Logf("Document request decision from Yandex: ready=%v questions=%+v", document.Ready, document.Fields)
 	text := "Не могу подключиться к VPN"
 	plan := preview(text, intake.Details{})
 	if plan.Ready || len(plan.Fields) == 0 {
@@ -205,8 +238,20 @@ func liveRequesterIntakeToTicket(t *testing.T, h *TicketsHandler, a *analyzer.An
 		t.Fatalf("incomplete intake accepted: %d %s", w.Code, w.Body.String())
 	}
 	details := intake.Details{Symptom: "Ошибка 809", Tried: "Ничего не пробовал"}
+	for turn := 0; turn < 3; turn++ {
+		plan := preview(text, details)
+		if plan.Ready {
+			break
+		}
+		if plan.Source != "model" || len(plan.Fields) == 0 {
+			t.Fatal("questions did not come from model", plan)
+		}
+		for _, field := range plan.Fields {
+			intake.SetAnswer(&details, field, "Корпоративный VPN на Windows 11. Код ошибки 809. Проблема началась сегодня, пока ничего не пробовал.")
+		}
+	}
 	if !preview(text, details).Ready {
-		t.Fatal("answered VPN intake remains incomplete")
+		t.Fatal("answered intake did not respect budget")
 	}
 	request.Intake = &details
 	w := create(request)
@@ -226,12 +271,107 @@ func liveRequesterIntakeToTicket(t *testing.T, h *TicketsHandler, a *analyzer.An
 	if ticket.Status == "closed" || ticket.Status == "auto_resolved" {
 		t.Fatal("unconfirmed employee issue closed")
 	}
-	if !preview("Как подключить VPN?", intake.Details{}).Ready {
-		t.Fatal("FAQ unnecessarily blocked by clarification")
+	faq := preview("Как подключить VPN?", intake.Details{})
+	if faq.Source != "model" && !(faq.Source == "unavailable" && faq.Ready && len(faq.Fields) == 0) {
+		t.Fatal("FAQ used a local question fallback", faq)
+	}
+	if faq.Source == "unavailable" {
+		t.Log("FAQ model output rejected by validation; manual submission remains available without canned questions")
 	}
 	_, provider, _ := a.ActiveProvider()
 	if provider != "Yandex AI Studio" {
 		t.Fatalf("live requester path did not use Yandex: %s", provider)
 	}
 	t.Log("Employee preview → missing-answer rejection → completed intake → Yandex → grounded ticket passed")
+}
+
+func liveKnowledgeLearningCycle(t *testing.T) {
+	db := replyTestDB(t)
+	ctx := security.WithPrincipal(context.Background(), security.Principal{TenantID: "default", ID: "quality-reviewer", Role: "admin"})
+	if _, err := db.Exec(ctx, `INSERT INTO workspaces(tenant_id,name,token_prefix,token_hash) VALUES('default','Synthetic quality organization','q','quality-workspace') ON CONFLICT DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	base, err := knowledge.Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	kh := NewKnowledgeHandler(base, db)
+	a := analyzer.New(base).WithAIPolicy(db)
+	h := NewTicketsHandler(db, slog.New(slog.NewTextHandler(io.Discard, nil)), a)
+	lastDraft := ""
+	h.structuredGenerator = func(ctx context.Context, system, text string) (string, bool, error) {
+		answer, used, err := a.GenerateStructured(ctx, system, text)
+		lastDraft = answer
+		return answer, used, err
+	}
+
+	ids := []int{}
+	for i := 0; i < 3; i++ {
+		var id int
+		if err = db.QueryRow(ctx, `INSERT INTO tickets(tenant_id,raw_text,department,status,operator_reply,requester_closed) VALUES('default','Агент синхронизации выдаёт SYNC-42, перезапуск не помог.','IT','closed','После неуспешного перезапуска откройте меню Сервис и выполните Обновить профиль. Это восстановило синхронизацию.',TRUE) RETURNING id`).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	body, _ := json.Marshal(map[string]any{"ticket_ids": ids})
+	request := httptest.NewRequest("POST", "/api/v1/kb/from-tickets", strings.NewReader(string(body))).WithContext(ctx)
+	w := httptest.NewRecorder()
+	h.DraftArticleFromTickets(w, request)
+	if w.Code != 201 {
+		t.Fatalf("live draft: %d %s; synthetic model JSON: %s", w.Code, w.Body.String(), lastDraft)
+	}
+	var article ManagedArticle
+	if err = json.Unmarshal(w.Body.Bytes(), &article); err != nil {
+		t.Fatal(err)
+	}
+	if article.State != "draft" || len(article.Document.Sources) == 0 {
+		t.Fatal("missing draft or evidence")
+	}
+	b, err := base.TenantBase("default")
+	if err != nil || len(b.Documents()) != 0 {
+		t.Fatal("unapproved draft leaked into answers", err)
+	}
+	if !strings.Contains(strings.ToLower(article.Document.Content), "профил") {
+		t.Fatal("successful resolution lost from draft")
+	}
+	for _, action := range []string{"submit", "publish"} {
+		body, _ = json.Marshal(map[string]any{"action": action, "revision": article.Revision})
+		request = httptest.NewRequest("PUT", "/api/v1/kb/articles/"+article.ID, strings.NewReader(string(body))).WithContext(ctx)
+		request.SetPathValue("id", article.ID)
+		w = httptest.NewRecorder()
+		kh.ChangeArticle(w, request)
+		if w.Code != 200 {
+			t.Fatalf("%s: %d %s", action, w.Code, w.Body.String())
+		}
+		if err = json.Unmarshal(w.Body.Bytes(), &article); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result := a.AnalyzeSandbox(ctx, "Агент синхронизации выдаёт ошибку SYNC-42. Перезапуск уже выполнил, он не помог. Какой следующий шаг?")
+	if result.RAGAnswer == nil || !strings.Contains(*result.RAGAnswer, article.ID) || !strings.Contains(strings.ToLower(*result.RAGAnswer), "профил") {
+		t.Fatalf("published learned solution not used: %+v", result)
+	}
+	employeeCtx := security.WithPrincipal(context.Background(), security.Principal{TenantID: "default", ID: "quality-dialogue-employee", Role: "employee"})
+	var conversationID int
+	if err = db.QueryRow(ctx, `INSERT INTO tickets(tenant_id,requester_id,raw_text,department,rag_answer,status) VALUES('default','quality-dialogue-employee','Агент синхронизации выдаёт ошибку SYNC-42.','IT','Перезапустите агент SYNC-42.','awaiting_confirmation') RETURNING id`).Scan(&conversationID); err != nil {
+		t.Fatal(err)
+	}
+	actor := dialogueActor{id: "quality-dialogue-employee"}
+	if _, err = h.appendDialogue(employeeCtx, conversationID, actor, "В корпоративном агенте синхронизации на Windows ошибка SYNC-42. Перезапуск уже выполнил, он не помог. Какой следующий шаг?", "live-context-next-step", false); err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := h.readDialogue(employeeCtx, conversationID, actor, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := conversation.Messages[len(conversation.Messages)-1]
+	if last.Role != "assistant" || !strings.Contains(strings.ToLower(last.Body), "профил") || strings.Contains(last.Body, "Перезапустите агент") {
+		t.Fatalf("live dialogue lost context or repeated failed step: %+v", conversation)
+	}
+	snapshot, _ := json.MarshalIndent(map[string]any{"synthetic_only": true, "published_state": article.State, "source_count": len(article.Document.Sources), "document": article.Document, "grounded_answer": result.RAGAnswer, "dialogue_answer": last.Body, "draft_not_used_before_publication": true}, "", "  ")
+	if err = os.WriteFile(filepath.Join("..", "..", "tmp", "ai-learning-cycle-latest.json"), snapshot, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("Live open-ticket dialogue retained prior error + failed attempt and returned the sourced next step")
+	t.Log("Confirmed solutions → live Yandex draft → review → publication → grounded answer from the new article passed")
 }

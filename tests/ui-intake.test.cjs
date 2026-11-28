@@ -92,3 +92,27 @@ test('relogin as the same member still invalidates the old submission',async()=>
  assert.equal(h.rendered.length,0);
  assert.equal(h.problem.value,'New login draft');
 });
+
+test('model questions preserve their text and answers across contextual rounds',async()=>{
+ const h=harness();const sent=[];
+ const first={key:'ai_aaaaaaaaaaaaaaaa',label:'Какой период нужен для отчёта?',hint:'Укажите даты'};
+ const second={key:'ai_bbbbbbbbbbbbbbbb',label:'В каком формате подготовить файл?',hint:'Предпочтительный формат'};
+ h.context.api=async(path,options)=>{
+  const request=JSON.parse(options.body);sent.push(request);
+  const answers=request.details.answers || [];
+  return {title:'Уточним детали',ready:answers.length===2,fields:answers.length===0?[first]:answers.length===1?[second]:[]};
+ };
+ assert.equal(await h.context.preview('Нужен отчёт о выдачах'),false);
+ assert.equal(h.inputs[0].placeholder,'Ваш ответ');
+ h.inputs[0].value='Ноябрь';
+ assert.equal(await h.context.preview('Нужен отчёт о выдачах'),false);
+ assert.deepEqual(sent[1].details.answers,[{key:first.key,question:first.label,answer:'Ноябрь'}]);
+ assert.equal(h.inputs.length,2);assert.equal(h.inputs[1].focused,true);
+ h.inputs[1].value='XLSX';
+ assert.equal(await h.context.preview('Нужен отчёт о выдачах'),true);
+ assert.deepEqual(sent[2].details.answers,[{key:first.key,question:first.label,answer:'Ноябрь'},{key:second.key,question:second.label,answer:'XLSX'}]);
+ assert.equal(Object.hasOwn(sent[2].details,first.key),false);
+ h.inputs[0].value='';
+ await h.context.preview('Нужен отчёт о выдачах');
+ assert.equal(sent[3].details.answers.some(item=>item.key===first.key),false);
+});

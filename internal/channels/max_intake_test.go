@@ -86,7 +86,7 @@ func TestMaxWorkerClarificationFeedbackCancelAndMIDReplay(t *testing.T) {
 		saved = append(saved, r)
 		return IngestResult{TicketID: 42, AutoReplied: true, Status: "awaiting_confirmation", ReplyText: "Проверьте инструкцию."}, nil
 	}
-	service := &employeeServiceFake{}
+	service := &fixtureIntakeService{&employeeServiceFake{}}
 	runMax(ctx, Config{TenantID: "university-pilot", MaxToken: "synthetic-max-token", MaxAPIURL: server.URL}, ingest, slog.New(slog.NewTextHandler(io.Discard, nil)), service)
 	if len(saved) != 6 {
 		t.Fatalf("replay/cancel created an unexpected request: %+v", saved)
@@ -174,7 +174,7 @@ func TestMaxVPNClarificationPreservesOriginalRequest(t *testing.T) {
 		saved = append(saved, r)
 		return IngestResult{TicketID: 42, Status: "assigned_to_operator"}, nil
 	}
-	runMax(ctx, Config{TenantID: "vpn-test", MaxToken: "synthetic-max-token", MaxAPIURL: server.URL}, ingest, slog.New(slog.NewTextHandler(io.Discard, nil)), &employeeServiceFake{})
+	runMax(ctx, Config{TenantID: "vpn-test", MaxToken: "synthetic-max-token", MaxAPIURL: server.URL}, ingest, slog.New(slog.NewTextHandler(io.Discard, nil)), &fixtureIntakeService{&employeeServiceFake{}})
 	if len(saved) != 1 {
 		t.Fatalf("wanted one eventual request, got %d", len(saved))
 	}

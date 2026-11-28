@@ -101,7 +101,16 @@ func (h *TicketsHandler) readDialogue(ctx context.Context, id int, a dialogueAct
 	if err != nil {
 		return t, err
 	}
-	return t, tx.Commit(ctx)
+	if err = tx.Commit(ctx); err != nil {
+		return t, err
+	}
+	for i := range t.Messages {
+		if t.Messages[i].Role == "employee" && t.Messages[i].Body == t.RawText {
+			t.Messages[i].DisplayBody = h.requesterMessage(ctx, t)
+			break
+		}
+	}
+	return t, nil
 }
 
 func (h *TicketsHandler) Messages(w http.ResponseWriter, r *http.Request) {
@@ -186,24 +195,33 @@ func (h *TicketsHandler) appendDialogue(ctx context.Context, id int, a dialogueA
 	// Model/configuration calls happen before taking the write lock. A later
 	// operator reply or closure is checked again inside the transaction.
 	var preparedAnswer *string
+	preparedQuestion := false
+	var observedMessageID int64
+	source := "message:" + requestHash([]byte(actorKey(a)+":"+key))
 	if !a.operator {
 		previous, readErr := h.readDialogue(ctx, id, a, 0)
 		if readErr != nil {
 			return previous, readErr
 		}
-		negative := strings.Contains(strings.ToLower(body), "не помог") || strings.Contains(strings.ToLower(body), "не сработ")
-		if !negative && !dialogueClosed(previous.Status) && previous.Status != "assigned_to_operator" && previous.OperatorReply == nil {
-			contextText := body
-			for i := len(previous.Messages) - 1; i >= 0; i-- {
-				message := previous.Messages[i]
-				if message.Role == "employee" && len(message.Body)+len(contextText)+2 <= security.MaxTicketBytes {
-					contextText = message.Body + "\n\n" + contextText
-					break
-				}
+		var existingBody string
+		retryErr := h.db.QueryRow(ctx, `SELECT body FROM ticket_messages WHERE tenant_id=$1 AND ticket_id=$2 AND source_key=$3`, security.TenantID(ctx), id, source).Scan(&existingBody)
+		if retryErr == nil {
+			if existingBody != body {
+				return previous, errRequestConflict
 			}
-			preparedAnswer = h.analyzer.Analyze(ctx, contextText).RAGAnswer
+			return previous, nil
+		}
+		if !errors.Is(retryErr, pgx.ErrNoRows) {
+			return previous, retryErr
+		}
+		if len(previous.Messages) > 0 {
+			observedMessageID = previous.Messages[len(previous.Messages)-1].ID
+		}
+		if !dialogueClosed(previous.Status) && previous.Status != "assigned_to_operator" && previous.OperatorReply == nil {
+			preparedAnswer, preparedQuestion = h.prepareDialogueAnswer(ctx, previous, body)
 		}
 	}
+
 	tx, err := h.beginTicketTx(ctx)
 	if err != nil {
 		return models.Ticket{}, err
@@ -220,7 +238,6 @@ func (h *TicketsHandler) appendDialogue(ctx context.Context, id int, a dialogueA
 	if a.operator {
 		role = "operator"
 	}
-	source := "message:" + requestHash([]byte(actorKey(a)+":"+key))
 	var previous string
 	err = tx.QueryRow(ctx, `SELECT body FROM ticket_messages WHERE tenant_id=$1 AND ticket_id=$2 AND source_key=$3`, security.TenantID(ctx), id, source).Scan(&previous)
 	if err == nil {
@@ -234,6 +251,16 @@ func (h *TicketsHandler) appendDialogue(ctx context.Context, id int, a dialogueA
 	}
 	if dialogueClosed(t.Status) {
 		return t, errDialogueClosed
+	}
+	if !a.operator && preparedAnswer != nil {
+		var latest int64
+		if err = tx.QueryRow(ctx, `SELECT COALESCE(MAX(id),0) FROM ticket_messages WHERE tenant_id=$1 AND ticket_id=$2`, security.TenantID(ctx), id).Scan(&latest); err != nil {
+			return t, err
+		}
+		if latest != observedMessageID {
+			preparedAnswer = nil
+			preparedQuestion = false
+		}
 	}
 	var messageID int64
 	err = tx.QueryRow(ctx, `INSERT INTO ticket_messages(tenant_id,ticket_id,role,actor,body,source_key) VALUES($1,$2,$3,$4,$5,$6) RETURNING id`, security.TenantID(ctx), id, role, actorKey(a), body, source).Scan(&messageID)
@@ -264,8 +291,13 @@ func (h *TicketsHandler) appendDialogue(ctx context.Context, id int, a dialogueA
 				if _, err = tx.Exec(ctx, `INSERT INTO ticket_messages(tenant_id,ticket_id,role,body,source_key) VALUES($1,$2,'assistant',$3,$4)`, security.TenantID(ctx), id, answer, "answer:"+source); err != nil {
 					return t, err
 				}
-				t.RAGAnswer = &answer
-				t.Status = "awaiting_confirmation"
+				if preparedQuestion {
+					t.RAGAnswer = nil
+					t.Status = "new"
+				} else {
+					t.RAGAnswer = &answer
+					t.Status = "awaiting_confirmation"
+				}
 			} else {
 				t.Status = "assigned_to_operator"
 			}
