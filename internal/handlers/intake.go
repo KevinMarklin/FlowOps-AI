@@ -11,7 +11,8 @@ import (
 	"flowops-ai/internal/security"
 )
 
-// IntakePreview is read-only: no model, database write or external request.
+// IntakePreview never creates or changes tickets. Governed model generation may
+// consume organization AI quota; unavailable generation uses local rules.
 func (h *TicketsHandler) IntakePreview(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Message string         `json:"message"`
@@ -27,6 +28,10 @@ func (h *TicketsHandler) IntakePreview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "Ожидается одно обращение.")
 		return
 	}
+	if security.CheckPromptInput(input.Message, security.MaxTicketBytes) != "" {
+		writeError(w, 400, "Обращение требует ручной проверки.")
+		return
+	}
 	if err := intake.Validate(input.Message, input.Details); err != nil {
 		writeError(w, 400, err.Error())
 		return
@@ -35,23 +40,29 @@ func (h *TicketsHandler) IntakePreview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *TicketsHandler) IntakePlan(ctx context.Context, message string, details intake.Details) intake.Plan {
-	if h.db == nil {
-		return intake.Evaluate(message, details)
-	}
-	cfg, err := settings.LoadPlatform(ctx, h.db, security.TenantID(ctx))
-	if err != nil {
-		return intake.Plan{Ready: true, Fields: []intake.Field{}}
+	policy := settings.AIPolicy{}
+	if h.db != nil {
+		cfg, err := settings.LoadPlatform(ctx, h.db, security.TenantID(ctx))
+		if err != nil {
+			return intake.Evaluate(message, details)
+		}
+		policy = cfg.AI
 	}
 	limit := -1
-	if cfg.AI.Mode != "" {
-		limit = cfg.AI.ClarificationLimit
+	if policy.Mode != "" {
+		limit = policy.ClarificationLimit
 	}
-	return intake.EvaluateWithLimit(message, details, limit)
+	fallback := intake.EvaluateWithLimit(message, details, limit)
+	return h.contextualIntakePlan(ctx, message, details, limit, policy, fallback)
 }
 func (h *TicketsHandler) BotIntakePlan(ctx context.Context, sender, message string, details intake.Details) intake.Plan {
-	bound, err := security.BotContext(ctx, h.db, sender)
-	if err == nil {
-		ctx = bound
+	if h.db == nil {
+		return h.IntakePlan(ctx, message, details)
 	}
+	bound, err := security.BotContext(ctx, h.db, sender)
+	if err != nil {
+		return intake.Evaluate(message, details)
+	}
+	ctx = bound
 	return h.IntakePlan(ctx, message, details)
 }

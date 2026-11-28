@@ -95,3 +95,69 @@ func TestOptimizationEvidenceDecisionsAndTenantIsolation(t *testing.T) {
 	}
 
 }
+
+func TestOptimizationGroupsTopicsAndUsesOnlyConfirmedDraftEvidence(t *testing.T) {
+	db := replyTestDB(t)
+	ctx := security.WithPrincipal(context.Background(), security.Principal{TenantID: "opt-cycle", ID: "reviewer", Role: "admin"})
+	if _, err := db.Exec(ctx, `INSERT INTO workspaces(tenant_id,name,token_prefix,token_hash) VALUES('opt-cycle','Synthetic cycle','q','opt-cycle')`); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := db.Exec(ctx, `INSERT INTO tickets(tenant_id,raw_text,department,status,operator_reply,requester_closed) VALUES('opt-cycle','Ошибка печати принтера','IT','closed','Проверьте кабель',TRUE)`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, text := range []string{"Нет звука в конференции", "Не работает камера", "Ошибка синхронизации"} {
+		if _, err := db.Exec(ctx, `INSERT INTO tickets(tenant_id,raw_text,department,status,operator_reply,requester_closed) VALUES('opt-cycle',$1,'IT','closed','Отдельное решение',TRUE)`, text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		var id int
+		var message int64
+		if err := db.QueryRow(ctx, `INSERT INTO tickets(tenant_id,raw_text,department,status,rag_answer) VALUES('opt-cycle','Проблема с сетевым профилем','IT','awaiting_confirmation','Неудачный ответ') RETURNING id`).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.QueryRow(ctx, `INSERT INTO ticket_messages(tenant_id,ticket_id,role,body,source_key) VALUES('opt-cycle',$1,'assistant','Неудачный ответ','test-answer') RETURNING id`, id).Scan(&message); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(ctx, `INSERT INTO ticket_answer_ratings(message_id,actor,score) VALUES($1,'employee',1)`, message); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base, _ := knowledge.Load(t.TempDir())
+	h := NewTicketsHandler(db, slog.New(slog.NewTextHandler(io.Discard, nil)), analyzer.New(base))
+	req := httptest.NewRequest("GET", "/api/optimization", nil).WithContext(ctx)
+	w := httptest.NewRecorder()
+	h.Opportunities(w, req)
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	var response struct {
+		Items []Opportunity `json:"items"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	gaps, rejected := 0, 0
+	for _, item := range response.Items {
+		if item.Recommendation == "" {
+			t.Error("missing actionable recommendation", item.Kind)
+		}
+		if item.Kind == "knowledge_gap" {
+			gaps++
+			if item.Count != 3 || len(item.DraftTicketIDs) != 3 {
+				t.Errorf("unrelated topics merged or confirmed draft evidence lost: %+v", item)
+			}
+		}
+		if item.Kind == "rejected_answer" {
+			rejected++
+			if item.Count != 2 || len(item.DraftTicketIDs) != 0 {
+				t.Errorf("rejected solutions used as knowledge: %+v", item)
+			}
+		}
+	}
+	if gaps != 1 || rejected != 1 {
+		t.Fatal("missing signals", gaps, rejected)
+	}
+}

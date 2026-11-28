@@ -87,7 +87,8 @@ func Validate(message string, d Details) error {
 
 var impactEvidence = regexp.MustCompile(`(?i)(?:через\s+[0-9]{1,3}\s+минут[а-я]*|(?:занятие|пара)\s+уже\s+ид[её]т)`)
 var service1CEvidence = regexp.MustCompile(`(?i)(?:^|[^0-9a-zа-яё])1[сc](?:[^0-9a-zа-яё]|$)`)
-var errorEvidence = regexp.MustCompile(`(?i)ошибк[а-яё]*\s*[:№#]?\s*[0-9][0-9a-z_-]{1,15}`)
+var errorEvidence = regexp.MustCompile(`(?i)ошибк[а-яё]*\s*[:№#]?\s*(?:[a-z]{1,16}[-_][a-z0-9_-]*[0-9][a-z0-9_-]*|[a-z]{1,12}[0-9][a-z0-9_-]*|[0-9][0-9a-z_-]{1,24})`)
+var triedEvidence = regexp.MustCompile(`(?i)(?:перезапуск|перезагрузк[ау]|провер[к][ау])\s+(?:уже\s+)?(?:выполнил[аи]?|сделал[аи]?|пров[её]л[аи]?)`)
 var workplaceEvidence = regexp.MustCompile(`(?i)(?:кабинет|офис|рабочее место|аудитория)\s*[№#]?\s*[0-9][0-9а-яa-z-]{0,11}`)
 var locationEvidence = regexp.MustCompile(`(?i)корпус\s+[^,;\n]{1,60}[,;]?\s+ауд(?:итория|\.)?\s*[0-9а-яa-z-]{1,12}`)
 
@@ -126,7 +127,10 @@ func explicitDetails(message string, d Details) Details {
 		}
 	}
 	if d.Tried == "" {
-		for _, step := range []string{"перезапуск не помог", "перезагрузка не помогла", "пока ничего", "ничего не пробовал", "перезапускал", "перезагружал", "сеть проверил", "проверил подключение"} {
+		d.Tried = triedEvidence.FindString(message)
+	}
+	if d.Tried == "" {
+		for _, step := range []string{"перезапуск не помог", "перезагрузка не помогла", "пока ничего", "ничего не пробовал", "перезапускал", "перезагружал", "перезапустил", "перезагрузил", "переустановил", "сеть проверил", "проверил подключение"} {
 			if strings.Contains(lower, step) {
 				d.Tried = step
 				break
@@ -135,6 +139,10 @@ func explicitDetails(message string, d Details) Details {
 	}
 	return d
 }
+
+// KnownDetails merges only facts explicitly present in the request with supplied answers.
+// Callers can suppress already answered questions without asking a model to infer facts.
+func KnownDetails(message string, d Details) Details { return explicitDetails(message, d) }
 
 func Evaluate(message string, d Details) Plan {
 	d = explicitDetails(message, d)

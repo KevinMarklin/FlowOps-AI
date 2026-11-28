@@ -26,31 +26,33 @@ type Result struct {
 	Priority         string   `json:"priority"`
 	ExtractedSummary string   `json:"extracted_summary"`
 	RAGAnswer        *string  `json:"rag_answer"`
+	AnswerSource     string   `json:"-"`
 	PIIMaskedCount   int      `json:"pii_masked_count"`
 	PIIMaskedTypes   []string `json:"pii_masked_types"`
 }
 
 type Analyzer struct {
-	policyDB       *pgxpool.Pool
-	providerLoader func() []approvedProvider
-	llmSlots       chan struct{}
-	budgetMu       sync.Mutex
-	budgetStart    time.Time
-	budgetCount    int
-	base           *knowledge.Base
-	client         *http.Client
-	modelMu        sync.RWMutex
-	googleModel    string
-	tokenMu        sync.Mutex
-	gigaToken      string
-	gigaExpiresAt  time.Time
-	gigaAuthKey    string
-	gigaOAuthURL   string
-	providerMu     sync.RWMutex
-	activeMode     string
-	activeName     string
-	activeModel    string
-	builderConfig  settings.Loader
+	policyDB        *pgxpool.Pool
+	providerLoader  func() []approvedProvider
+	answerGenerator func(context.Context, string, string) (string, bool, error)
+	llmSlots        chan struct{}
+	budgetMu        sync.Mutex
+	budgetStart     time.Time
+	budgetCount     int
+	base            *knowledge.Base
+	client          *http.Client
+	modelMu         sync.RWMutex
+	googleModel     string
+	tokenMu         sync.Mutex
+	gigaToken       string
+	gigaExpiresAt   time.Time
+	gigaAuthKey     string
+	gigaOAuthURL    string
+	providerMu      sync.RWMutex
+	activeMode      string
+	activeName      string
+	activeModel     string
+	builderConfig   settings.Loader
 }
 
 func (a *Analyzer) ResetKnowledge() error { return a.base.Reset() }
@@ -113,7 +115,14 @@ func (a *Analyzer) AnalyzeWithSender(ctx context.Context, rawText, sender string
 		providers = nil
 	}
 	if len(providers) > 0 && a.acquireGovernedSlot(ctx) {
-		defer func() { <-a.llmSlots }()
+		classificationSlotHeld := true
+		releaseClassificationSlot := func() {
+			if classificationSlotHeld {
+				<-a.llmSlots
+				classificationSlotHeld = false
+			}
+		}
+		defer releaseClassificationSlot()
 		modelCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		defer cancel()
 		for i, provider := range providers {
@@ -136,11 +145,13 @@ func (a *Analyzer) AnalyzeWithSender(ctx context.Context, rawText, sender string
 			}
 			result = unmaskResult(result, masked)
 			result.PIIMaskedCount, result.PIIMaskedTypes = masked.MaskedCount, masked.MaskedTypes
+			releaseClassificationSlot()
 			result = a.attachSafeAnswer(ctx, result, rawText, builderConfig)
 			a.setActiveProvider("llm", provider.name, provider.model())
 			slog.Info(fmt.Sprintf("[AI] Analyzed by: %s | department=%s | priority=%s | duration_ms=%d", providerName, result.Department, result.Priority, time.Since(started).Milliseconds()))
 			return a.applyAIPolicy(ctx, result)
 		}
+		releaseClassificationSlot()
 	}
 	if !sentToModel && masked.MaskedCount > 0 {
 		slog.Info(fmt.Sprintf("[SECURITY] PII masked: count=%d types=[%s]", masked.MaskedCount, strings.Join(masked.MaskedTypes, ", ")))
@@ -175,7 +186,14 @@ func (a *Analyzer) AnalyzeSandbox(ctx context.Context, message string) Result {
 		providers = nil
 	}
 	if len(providers) > 0 && a.acquireGovernedSlot(ctx) {
-		defer func() { <-a.llmSlots }()
+		classificationSlotHeld := true
+		releaseClassificationSlot := func() {
+			if classificationSlotHeld {
+				<-a.llmSlots
+				classificationSlotHeld = false
+			}
+		}
+		defer releaseClassificationSlot()
 		modelCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		defer cancel()
 		for i, provider := range providers {
@@ -192,10 +210,12 @@ func (a *Analyzer) AnalyzeSandbox(ctx context.Context, message string) Result {
 			result = unmaskResult(result, masked)
 			result.PIIMaskedCount = masked.MaskedCount
 			result.PIIMaskedTypes = masked.MaskedTypes
+			releaseClassificationSlot()
 			result = a.attachSafeAnswer(ctx, result, message, builderConfig)
 			a.setActiveProvider("llm", provider.name, provider.model())
 			return a.applyAIPolicy(ctx, result)
 		}
+		releaseClassificationSlot()
 	}
 	result := a.analyzeHeuristicallyForBuilder(message, builderConfig)
 	result = a.attachSafeAnswer(ctx, result, message, builderConfig)

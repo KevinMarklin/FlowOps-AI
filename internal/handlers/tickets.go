@@ -26,6 +26,7 @@ import (
 )
 
 type TicketsHandler struct {
+	intakeAI            clarificationCache
 	creationSlots       chan struct{}
 	structuredGenerator func(context.Context, string, string) (string, bool, error)
 	db                  *pgxpool.Pool

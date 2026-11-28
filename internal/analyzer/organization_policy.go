@@ -51,7 +51,18 @@ func (a *Analyzer) applyAIPolicy(ctx context.Context, r Result) Result {
 	if r.RAGAnswer != nil && len(p.Sources) > 0 {
 		permitted := false
 		if base, loadErr := a.TenantKnowledge(ctx); loadErr == nil {
-			if document := base.FindRelevant(r.ExtractedSummary, r.Department); document != nil {
+			document := base.FindRelevant(r.ExtractedSummary, r.Department)
+			if r.AnswerSource != "" {
+				document = nil
+				for _, source := range base.Documents() {
+					if source.Filename == r.AnswerSource {
+						matched := source
+						document = &matched
+						break
+					}
+				}
+			}
+			if document != nil {
 				for _, source := range p.Sources {
 					if source == document.Filename {
 						permitted = true

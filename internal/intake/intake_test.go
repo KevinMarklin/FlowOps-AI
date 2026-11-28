@@ -106,3 +106,12 @@ func TestSupportIntakeReusesFactsAndHonorsBudget(t *testing.T) {
 		t.Fatal("answered generic question repeated")
 	}
 }
+
+func TestKnownFactsReuseAlphanumericErrorAndCompletedAction(t *testing.T) {
+	for _, code := range []string{"SYNC-42", "ERR42", "0x80070005", "809"} {
+		known := KnownDetails("Ошибка "+code+". Перезапуск уже выполнил, он не помог.", Details{})
+		if !strings.Contains(known.Symptom, code) || known.Tried == "" {
+			t.Fatalf("facts lost for %s: %+v", code, known)
+		}
+	}
+}

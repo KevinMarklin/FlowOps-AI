@@ -22,6 +22,7 @@ type OptimizationTask struct {
 }
 type Opportunity struct {
 	Currency       string             `json:"currency"`
+	Recommendation string             `json:"recommendation"`
 	ID             string             `json:"id"`
 	Kind           string             `json:"kind"`
 	Title          string             `json:"title"`
@@ -29,6 +30,7 @@ type Opportunity struct {
 	Department     string             `json:"department"`
 	Count          int                `json:"ticket_count"`
 	TicketIDs      []int              `json:"ticket_ids,omitempty"`
+	DraftTicketIDs []int              `json:"draft_ticket_ids,omitempty"`
 	WorkingHours   float64            `json:"working_hours"`
 	PotentialHours *float64           `json:"potential_hours"`
 	PotentialValue *float64           `json:"potential_value"`
@@ -66,7 +68,8 @@ func (h *TicketsHandler) discoverOpportunities(ctx context.Context, r *http.Requ
 	result := []Opportunity{}
 	queries := []struct{ kind, title, description, sql, confidence string }{
 		{"exact_repeats", "Повторяющиеся обращения", "Проверьте повторяющийся сценарий и возможность единообразной инструкции.", `SELECT COALESCE(department,'Unassigned'),lower(regexp_replace(BTRIM(raw_text),'\s+',' ','g')),COUNT(*),(array_agg(id ORDER BY id DESC))[1:20],COALESCE(SUM(work_seconds),0) FROM filtered GROUP BY 1,2 HAVING COUNT(*)>=3 ORDER BY COUNT(*) DESC LIMIT 50`, "Точное совпадение нормализованного текста; не семантический кластер"},
-		{"knowledge_gap", "Не хватает регламентов", "Несколько обращений закрыты специалистами без сохранённой инструкции. Подготовьте черновик и отправьте на согласование.", `SELECT COALESCE(department,'Unassigned'),'department',COUNT(*),(array_agg(id ORDER BY id DESC))[1:20],COALESCE(SUM(work_seconds),0) FROM filtered WHERE display_status='closed' AND NULLIF(BTRIM(rag_answer),'') IS NULL AND NULLIF(BTRIM(operator_reply),'') IS NOT NULL GROUP BY 1 HAVING COUNT(*)>=3 ORDER BY COUNT(*) DESC LIMIT 50`, "Прямые данные обращений; отсутствие инструкции в ответе не доказывает отсутствие подходящей статьи"},
+		{"knowledge_gap", "Не хватает регламентов", "Несколько обращений закрыты специалистами без сохранённой инструкции. Подготовьте черновик и отправьте на согласование.", `SELECT COALESCE(department,'Unassigned'),lower(regexp_replace(BTRIM(raw_text),'\s+',' ','g')),COUNT(*),(array_agg(id ORDER BY id DESC))[1:20],COALESCE(SUM(work_seconds),0) FROM filtered WHERE display_status='closed' AND NULLIF(BTRIM(rag_answer),'') IS NULL AND NULLIF(BTRIM(operator_reply),'') IS NOT NULL GROUP BY 1,2 HAVING COUNT(*)>=3 ORDER BY COUNT(*) DESC LIMIT 50`, "Повторяющийся нормализованный текст решённых вручную обращений; отсутствие инструкции в ответе не доказывает отсутствие статьи"},
+		{"rejected_answer", "Автоматические ответы не помогают", "Сотрудники отклонили ответы или низко оценили последний ответ. Проверьте применимость и полноту исходной инструкции; отрицательный ответ не является материалом для новой официальной статьи.", `SELECT COALESCE(department,'Unassigned'),lower(regexp_replace(BTRIM(raw_text),'\s+',' ','g')),COUNT(*),(array_agg(id ORDER BY id DESC))[1:20],COALESCE(SUM(work_seconds),0) FROM filtered t WHERE EXISTS(SELECT 1 FROM ticket_answer_ratings r JOIN ticket_messages m ON m.id=r.message_id WHERE m.tenant_id=t.tenant_id AND m.ticket_id=t.id AND r.score<=2 AND m.id=(SELECT MAX(last.id) FROM ticket_messages last WHERE last.tenant_id=t.tenant_id AND last.ticket_id=t.id AND last.role IN ('assistant','operator'))) OR EXISTS(SELECT 1 FROM audit_logs a WHERE a.tenant_id=t.tenant_id AND a.ticket_id=t.id AND a.event_type='TICKET_FEEDBACK' AND a.details='status=assigned_to_operator') GROUP BY 1,2 HAVING COUNT(*)>=2 ORDER BY COUNT(*) DESC LIMIT 50`, "Отрицательная обратная связь по последнему ответу или явное «Не помогло»; необходима проверка источника человеком"},
 		{"sla_breach", "Нарушения SLA", "Проверьте просроченные этапы и нагрузку ответственного подразделения.", `SELECT COALESCE(department,'Unassigned'),'department',COUNT(*),(array_agg(id ORDER BY id DESC))[1:20],COALESCE(SUM(work_seconds),0) FROM filtered WHERE sla_result='breached' GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 50`, "Настроенные сроки SLA, зафиксированные ответы и закрытия"},
 		{"routing", "Частые перенаправления", "Проверьте правила назначения; перенаправление само по себе не считается ошибкой ИИ.", `SELECT COALESCE(department,'Unassigned'),'department',COUNT(*),(array_agg(id ORDER BY id DESC))[1:20],COALESCE(SUM(work_seconds),0) FROM filtered WHERE redirects>=2 GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 50`, "Не менее двух записанных перенаправлений на обращение"},
 		{"routing_loop", "Циклические маршруты", "Обращения возвращаются в уже посещённый отдел. Сопоставьте фактические маршруты и условия передачи в аналитике процессов.", `SELECT COALESCE(department,'Unassigned'),'department',COUNT(*),(array_agg(id ORDER BY id DESC))[1:20],COALESCE(SUM(work_seconds),0) FROM filtered t WHERE EXISTS(SELECT 1 FROM ticket_events e WHERE e.tenant_id=t.tenant_id AND e.ticket_id=t.id AND e.event_type IN ('created','department_changed') AND e.origin='observed' GROUP BY CASE WHEN e.event_type='created' THEN e.payload->>'department' ELSE e.payload->>'to' END HAVING COUNT(*)>1) GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 50`, "Повторное посещение отдела по записанным событиям; пропущенная история не восстановлена"},
@@ -90,6 +93,7 @@ func (h *TicketsHandler) discoverOpportunities(ctx context.Context, r *http.Requ
 			item.Title = q.title
 			item.Description = q.description
 			item.Confidence = q.confidence
+			item.Recommendation = opportunityRecommendation(q.kind)
 			item.WorkingHours = seconds / 3600
 			item.State = "new"
 			item.Current = true
@@ -185,6 +189,37 @@ func (h *TicketsHandler) discoverOpportunities(ctx context.Context, r *http.Requ
 	if err != nil || rowErr != nil {
 		return nil, fmt.Errorf("read decisions: %v %v", err, rowErr)
 	}
+	evidenceIDs := []int{}
+	for _, item := range result {
+		evidenceIDs = append(evidenceIDs, item.TicketIDs...)
+	}
+	if len(evidenceIDs) > 0 {
+		eligible, loadErr := tx.Query(ctx, `SELECT t.id FROM tickets t WHERE t.tenant_id=$1 AND t.id=ANY($2) AND `+successfulKnowledgeEvidenceSQL, security.TenantID(ctx), evidenceIDs)
+		if loadErr != nil {
+			return nil, loadErr
+		}
+		allowed := map[int]bool{}
+		for eligible.Next() {
+			var id int
+			if err = eligible.Scan(&id); err != nil {
+				break
+			}
+			allowed[id] = true
+		}
+		rowErr := eligible.Err()
+		eligible.Close()
+		if err != nil || rowErr != nil {
+			return nil, fmt.Errorf("eligible knowledge evidence unavailable")
+		}
+		for i := range result {
+			result[i].DraftTicketIDs = nil
+			for _, id := range result[i].TicketIDs {
+				if allowed[id] && len(result[i].DraftTicketIDs) < 10 {
+					result[i].DraftTicketIDs = append(result[i].DraftTicketIDs, id)
+				}
+			}
+		}
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
@@ -211,6 +246,7 @@ func (h *TicketsHandler) Opportunities(w http.ResponseWriter, r *http.Request) {
 	if p.Role == "analyst" {
 		for i := range items {
 			items[i].TicketIDs = nil
+			items[i].DraftTicketIDs = nil
 		}
 	}
 	semantic := "not_run"
