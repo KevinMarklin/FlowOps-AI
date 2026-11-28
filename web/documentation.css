@@ -13,7 +13,7 @@
 @media(max-width:850px){.site-footer{grid-template-columns:1fr;gap:20px;padding:28px 24px}.docs-layout{grid-template-columns:1fr;gap:28px;padding:24px}.docs-nav ul{columns:2;column-gap:16px}.docs-nav li{break-inside:avoid}.docs-header{padding:16px 24px;gap:16px;flex-wrap:wrap}.docs-return{font-size:13px}.docs-article{max-width:none}}
 @media(max-width:500px){.docs-nav ul{columns:1}.docs-layout{padding:24px 16px}.docs-header{padding:16px}.docs-header>a:not(.docs-brand){font-size:12px}.docs-header{gap:12px}.site-footer{padding:28px 16px}}
 
-.auth-doc-links{display:flex;justify-content:center;flex-wrap:wrap;gap:16px;margin:22px 0 0;font-size:12px}.auth-doc-links a{color:#0b677a;text-underline-offset:4px}
+.auth-doc-links{display:flex;justify-content:center;flex-wrap:wrap;gap:16px;margin:22px 0 0;font-size:12px}.auth-doc-links a{color:#0b677a;text-underline-offset:4px}html[data-theme="dark"] .auth-doc-links a{color:#7ed6dc}
 html[data-theme="dark"] .documentation-page{background:#10202c;color:#e3edf4}html[data-theme="dark"] .docs-meta,html[data-theme="dark"] .docs-nav a{color:#b0c6d6}html[data-theme="dark"] .docs-article a{color:#7ed6dc}html[data-theme="dark"] .docs-nav a[aria-current=page],html[data-theme="dark"] .docs-nav a:hover{background:#1c3c49;color:#d7f7f3}html[data-theme="dark"] .docs-article code,html[data-theme="dark"] .docs-article pre,html[data-theme="dark"] .docs-article th{background:#1a3343;color:#e3edf4}html[data-theme="dark"] .docs-article td,html[data-theme="dark"] .docs-article th,html[data-theme="dark"] .docs-article pre{border-color:#426172}
 
 .documentation-page .site-footer a{color:#d7e7f0}.documentation-page .site-footer a:focus-visible{outline-color:#64d9cf}

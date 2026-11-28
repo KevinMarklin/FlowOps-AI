@@ -11,6 +11,7 @@
     const light = luminance(color);
     return 1.05/(light+0.05)>=(light+0.05)/(luminance('#102a43')+0.05)?'#ffffff':'#102a43';
   }
+  function mountWidget() {
   const host = document.createElement('div');
   host.setAttribute('data-flowops-widget', '');
   (document.body || document.documentElement).appendChild(host);
@@ -45,17 +46,20 @@
   form.append(contactLabel,questionLabel,status,send,powered); panel.append(header,messages,form);
   const launcher = document.createElement('button'); launcher.type='button'; launcher.className='launcher'; launcher.setAttribute('aria-label','Открыть чат поддержки');launcher.setAttribute('aria-expanded','false');launcher.setAttribute('aria-controls',panel.id);const launcherLogo=document.createElement('img');launcherLogo.className='brand-logo';launcherLogo.src=logoURL;launcherLogo.alt='';launcherLogo.width=38;launcherLogo.height=38;launcher.append(launcherLogo);
   root.append(panel,launcher);
+  const defaultGreeting = 'Здравствуйте! Чем мы можем помочь?';
   const addMessage = (text, kind='') => { const item=document.createElement('div'); item.className=`bubble ${kind}`; item.textContent=text; messages.appendChild(item); messages.scrollTop=messages.scrollHeight; };
   const toggle = open => { panel.classList.toggle('open',open); launcher.setAttribute('aria-expanded',String(open)); launcher.setAttribute('aria-label',open?'Закрыть чат поддержки':'Открыть чат поддержки');if(open) question.focus();else launcher.focus(); };
   launcher.addEventListener('click',()=>toggle(!panel.classList.contains('open')));
   close.addEventListener('click',()=>toggle(false));
   root.addEventListener('keydown',event=>{if(event.key==='Escape'&&panel.classList.contains('open')){event.preventDefault();toggle(false);}});
-  fetch(`${apiURL}/api/v1/widget/config`,{headers:{'Authorization':`Bearer ${token}`}}).then(response=>response.ok?response.json():null).then(config=>{
-    if(!config)return;
-    if(typeof config.title==='string' && config.title.trim()) title.textContent=config.title;
-    if(typeof config.color==='string' && /^#[0-9a-f]{6}$/i.test(config.color)){host.style.setProperty('--flowops-color',config.color);host.style.setProperty('--flowops-on-color',foregroundFor(config.color));}
-    if(typeof config.greeting==='string' && config.greeting.trim()) addMessage(config.greeting);
-  }).catch(()=>addMessage('Здравствуйте! Чем мы можем помочь?'));
+  fetch(`${apiURL}/api/v1/widget/config`,{headers:{'Authorization':`Bearer ${token}`}}).then(response=>response.ok?response.json().catch(()=>null):null).then(config=>{
+    if(config && typeof config==='object'){
+      if(typeof config.title==='string' && config.title.trim()) title.textContent=config.title;
+      if(typeof config.color==='string' && /^#[0-9a-f]{6}$/i.test(config.color)){host.style.setProperty('--flowops-color',config.color);host.style.setProperty('--flowops-on-color',foregroundFor(config.color));}
+    }
+    const greeting = config && typeof config.greeting==='string' && config.greeting.trim() ? config.greeting : defaultGreeting;
+    addMessage(greeting);
+  }).catch(()=>addMessage(defaultGreeting));
   let pending = null;
   form.addEventListener('submit',async event=>{
     event.preventDefault(); const message=question.value.trim();
@@ -77,4 +81,7 @@
     }catch(error){status.textContent=error.message || 'Ошибка связи с сервером.';addMessage(status.textContent);}
     finally{send.disabled=false;if(panel.classList.contains('open'))question.focus();}
   });
+  }
+  if (document.body || typeof document.addEventListener !== 'function') mountWidget();
+  else document.addEventListener('DOMContentLoaded', mountWidget, { once: true });
 })();

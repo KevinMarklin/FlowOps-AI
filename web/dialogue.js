@@ -172,6 +172,7 @@
   }
 
   function clear(){replyRequests.clear();for(const view of views.values()){view.version++;view.id=0;view.loading=false;view.sending=false;view.messages.clear();view.drafts.clear();view.pending.clear();view.root.remove();}views.clear();}
-  window.FlowOpsSupportUI={hideOperator:()=>{const view=views.get('operator-dialogue');if(view)view.root.hidden=true;},open,openOperator:id=>open(id,true),clear,replyRequest,replySent:id=>replyRequests.delete(String(id))};
+  function refresh(id, operator=true){const view=views.get(operator?'operator-dialogue':'employee-dialogue');if(view&&String(view.id)===String(id))load(view);}
+  window.FlowOpsSupportUI={hideOperator:()=>{const view=views.get('operator-dialogue');if(view)view.root.hidden=true;},open,openOperator:id=>open(id,true),refresh,clear,replyRequest,replySent:id=>replyRequests.delete(String(id))};
   setInterval(()=>{if(document.hidden||!api()?.identity())return;for(const view of views.values()){if(!view.root.hidden&&view.root.closest('.view')?.classList.contains('active'))load(view);}},5000);
 })();

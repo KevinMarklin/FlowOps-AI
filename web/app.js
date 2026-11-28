@@ -50,14 +50,44 @@
 
   let settingsEpoch = 0;
   let settingsRefresh = null;
+  let toastTimer = null;
+  const builderDirty = { style: false, widget: false, channels: false };
   const roleNames = { admin: 'Администратор', operator: 'Оператор', analyst: 'Аналитик', employee: 'Сотрудник' };
   const roleTabs = {
-    admin: ['admin', 'one-c', 'workflows','workflow-tasks','assets','process-analytics','reports', 'notifications', 'governance', 'structure', 'operator', 'analytics', 'optimization', 'knowledge', 'knowledge-review', 'builder', 'channels', 'platform', 'employee'],
-    operator: ['operator','workflow-tasks', 'notifications', 'knowledge', 'knowledge-review', 'employee'],
-    analyst: ['analytics','optimization','process-analytics','reports','workflow-tasks'],
-    employee: ['employee','workflow-tasks']
+    admin: ['operator', 'admin', 'one-c', 'workflows', 'workflow-tasks', 'assets', 'process-analytics', 'reports', 'notifications', 'governance', 'structure', 'analytics', 'optimization', 'knowledge-review', 'builder', 'channels', 'platform', 'employee'],
+    operator: ['operator', 'workflow-tasks', 'notifications', 'knowledge-review', 'employee'],
+    analyst: ['analytics', 'optimization', 'process-analytics', 'reports', 'workflow-tasks'],
+    employee: ['employee', 'workflow-tasks']
   };
-  const canTab = name => {if(!(roleTabs[state.user?.role]||[]).includes(name))return false;const p=state.user?.permissions;if(!p)return true;const required={'workflows':['automation_manage'],'assets':['units_manage'],'workflow-tasks':['ticket_view'],'process-analytics':['analytics_view'],'reports':['analytics_view','data_export'],'analytics':['analytics_view'],'structure':['units_manage'],'knowledge':['knowledge_manage'],'knowledge-review':['knowledge_manage'],'one-c':['integrations_manage'],'channels':['integrations_manage']};if(name==='governance')return ['automation_manage','ai_configure','roles_manage'].some(x=>p.includes(x));return (required[name]||[]).every(x=>p.includes(x));};
+  const canTab = (name, panel = '') => {
+    if (!(roleTabs[state.user?.role] || []).includes(name)) return false;
+    const p = state.user?.permissions;
+    if (!p) return true;
+    const required = {
+      operator: ['ticket_view'],
+      notifications: ['ticket_view'],
+      workflows: ['automation_manage'],
+      assets: ['units_manage'],
+      'workflow-tasks': ['ticket_view'],
+      'process-analytics': ['analytics_view'],
+      reports: ['analytics_view', 'data_export'],
+      analytics: ['analytics_view'],
+      optimization: ['automation_manage'],
+      structure: ['units_manage'],
+      'knowledge-review': ['knowledge_manage'],
+      'one-c': ['integrations_manage'],
+      channels: ['integrations_manage'],
+      platform: ['settings_manage']
+    };
+    if (name === 'governance') return ['automation_manage', 'ai_configure', 'roles_manage'].some(x => p.includes(x));
+    if (name === 'admin') return ['members_manage', 'audit_view'].some(x => p.includes(x));
+    if (name === 'builder') {
+      if (panel === 'import') return p.includes('knowledge_manage');
+      if (panel) return p.includes('integrations_manage');
+      return ['integrations_manage', 'knowledge_manage'].some(x => p.includes(x));
+    }
+    return (required[name] || []).every(x => p.includes(x));
+  };
 
   function clearWorkspaceData() {
 	window.FlowOpsSupportUI?.clear();
@@ -72,6 +102,8 @@
     window.FlowOpsOptimization?.clear();
     window.FlowOpsKnowledge?.clear();
     window.FlowOpsStructure?.clear();
+    builderDirty.style = false; builderDirty.widget = false; builderDirty.channels = false;
+    clearTimeout(toastTimer);
     $('#user-settings')?.close();
     clearPersonalCodes();
     if ($('#settings-nav')) $('#settings-nav').open = false;
@@ -105,7 +137,7 @@
   function applyRoleUI(selectDefault = true) {
     const role = state.user?.role;
     document.body.dataset.role = role || '';
-    $$('.tab').forEach(tab => { tab.hidden = !canTab(tab.dataset.tab); });
+    $$('.tab').forEach(tab => { tab.hidden = !canTab(tab.dataset.tab, tab.dataset.settingsPanel || ''); });
     $$('[data-admin-only]').forEach(element => { element.hidden = role !== 'admin'; });
     const label = $('#role-label');
     if (label) label.textContent = roleNames[role] || '';
@@ -116,15 +148,14 @@
     }
     const hint = $('#identity-hint');
     if (hint) hint.hidden = role !== 'employee';
-    if (!canTab('operator')) { $('#ticket-list').replaceChildren(); state.replyDrafts.clear(); }
-    if (!canTab('analytics')) $('#metrics').replaceChildren();
-    if (!canTab('knowledge')) $('#knowledge-list').replaceChildren();
-    if (!canTab('admin')) { $('#members-list').replaceChildren(); $('#audit-list').replaceChildren(); $('#member-issued').replaceChildren(); }
+    if (!canTab('operator')) { $('#ticket-list')?.replaceChildren(); state.replyDrafts.clear(); }
+    if (!canTab('analytics')) $('#metrics')?.replaceChildren();
+    if (!canTab('admin')) { $('#members-list')?.replaceChildren(); $('#audit-list')?.replaceChildren(); $('#member-issued')?.replaceChildren(); }
     const settingsNav = $('#settings-nav');
-    if (settingsNav) { settingsNav.hidden = ![...settingsNav.querySelectorAll('.tab')].some(tab=>canTab(tab.dataset.tab)); if (settingsNav.hidden) settingsNav.open = false; }
+    if (settingsNav) { settingsNav.hidden = ![...settingsNav.querySelectorAll('.tab')].some(tab => canTab(tab.dataset.tab, tab.dataset.settingsPanel || '')); if (settingsNav.hidden) settingsNav.open = false; }
     const current = $('.tab.active');
-    if (selectDefault || !current || !canTab(current.dataset.tab)) {
-      const target = roleTabs[role]?.[0];
+    if (selectDefault || !current || !canTab(current.dataset.tab, current.dataset.settingsPanel || '')) {
+      const target = (roleTabs[role] || []).find(name => canTab(name)) || roleTabs[role]?.[0];
       $$('.tab, .view').forEach(element => element.classList.remove('active'));
       const tab = $(`.tab[data-tab="${target}"]`);
       tab?.classList.add('active');
@@ -143,10 +174,11 @@
     try {
       const stats = await api('/api/stats', { cache: 'no-store' });
       renderMetrics(stats);
+      if (Array.isArray(stats.active_channels)) renderChannels(stats.active_channels);
       let reasons = $('#closure-reasons');
       if (!reasons) { reasons=document.createElement('section');reasons.id='closure-reasons';reasons.className='panel builder-block';$('#metrics').after(reasons); }
       reasons.innerHTML = '<h2>Причины закрытия тикетов</h2>' + (Object.entries(stats.closure_reasons || {}).length ? '<dl class="closure-reason-counts">'+Object.entries(stats.closure_reasons).map(([reason,count])=>`<div><dt>${escapeHTML(closureReasonLabels[reason]||reason)}</dt><dd>${Number(count)||0}</dd></div>`).join('')+'</dl>' : '<p class="muted">Закрытых тикетов пока нет.</p>');
-      status.textContent = `Обновлено ${new Date(stats.observed_at).toLocaleTimeString('ru-RU')} · каждые 5 с`;
+      status.textContent = `Обновлено ${new Date(stats.observed_at).toLocaleTimeString('ru-RU')}`;
       status.classList.remove('stale');
     } catch (error) {
       status.textContent = `Нет обновления: ${error.message}`;
@@ -157,6 +189,12 @@
   async function loadMembers() {
     if (!hasSession() || !canTab('admin')) return;
     const list = $('#members-list');
+    if (!list) return;
+    if (state.user?.permissions && !state.user.permissions.includes('members_manage')) {
+      list.replaceChildren();
+      const cell = list.insertRow().insertCell(); cell.colSpan = 4; cell.textContent = 'Нет права управления участниками.';
+      return;
+    }
     try {
       const members = await api('/api/v1/members');
       list.replaceChildren();
@@ -245,6 +283,7 @@
   }
   function showAuth(error = '') {
     authReady = false;
+    window.FlowOpsWow?.syncDemoSwitcher?.(null);
     const gate = $('#auth-gate');
     const message = $('#auth-error');
     if (gate) gate.hidden = false;
@@ -268,6 +307,7 @@
     window.FlowOpsPlatform?.refreshPublic();
  window.FlowOpsIntakeFields?.refresh();
  window.FlowOpsOperations?.restoreContext();
+    window.FlowOpsWow?.syncDemoSwitcher?.(state.user);
     const gate = $('#auth-gate');
     const label = $('#workspace-name-label');
     const userLabel = $('#user-name-label');
@@ -325,8 +365,15 @@
       legacyActivationCode = '';
       sessionGeneration++;
       hideAuth(me);
-      setAPIStatus(true); renderChannels(['Web']); $('#api-status').textContent = 'Сервис доступен';
-      $('#login-password').value = ''; $('#activation-password').value = ''; $('#activation-confirm').value = ''; $('#operator-token').value = '';
+      setAPIStatus(true);
+      if (typeof refreshConnectedChannels === 'function') refreshConnectedChannels(me);
+      else renderChannels(me.active_channels || ['Web']);
+      const apiStatus = $('#api-status');
+      if (apiStatus) apiStatus.textContent = 'Сервис доступен';
+      if ($('#login-password')) $('#login-password').value = '';
+      if ($('#activation-password')) $('#activation-password').value = '';
+      if ($('#activation-confirm')) $('#activation-confirm').value = '';
+      if ($('#operator-token')) $('#operator-token').value = '';
       restoreSectionRoute();
       return true;
     } catch { showAuth('Не удалось подключиться к сервису. Проверьте соединение.'); return false; }
@@ -476,11 +523,11 @@
   function applyDepartments(items) {
     state.departmentCodes = [...new Set([...items.map(item => item.name), 'General'])];
     items.forEach(item => { departments[item.name] = item.description || item.name; });
-    ['#knowledge-department', '#smart-import-department', '#department-filter'].forEach(selector => {
+    ['#smart-import-department', '#department-filter', '#analytics-department'].forEach(selector => {
       const select = $(selector); if (!select) return;
       const previous = select.value;
       select.replaceChildren();
-      const codes = selector === '#department-filter' ? ['', ...state.departmentCodes, 'Unassigned'] : state.departmentCodes;
+      const codes = ['#department-filter', '#analytics-department'].includes(selector) ? ['', ...state.departmentCodes, 'Unassigned'] : state.departmentCodes;
       codes.forEach(code => {
         const option = document.createElement('option'); option.value = code;
         option.textContent = code ? departments[code] || code : 'Все отделы'; select.append(option);
@@ -585,9 +632,13 @@
   }
 
   function escapeHTML(value = '') {
-    const element = document.createElement('div');
-    element.textContent = value;
-    return element.innerHTML;
+    return String(value ?? '').replace(/[&<>"']/g, char => ({
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;'
+    }[char]));
   }
 
   const departments = {
@@ -604,7 +655,7 @@
     web: 'Сайт',
     email: 'Почта',
     bot: 'Бот',
-    api: '🔌 API'
+    api: 'API'
   };
 
   function channelTag(value) {
@@ -660,7 +711,8 @@
     if (!element) return;
     element.textContent = message;
     element.classList.add('show');
-    setTimeout(() => element.classList.remove('show'), 3500);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => element.classList.remove('show'), 3500);
   }
 
   function setAPIStatus(ok) {
@@ -692,13 +744,44 @@
       state.user = me.user;
       applyRoleUI(false);
       setAPIStatus(true);
-      renderChannels(['Web']);
+      if (typeof refreshConnectedChannels === 'function') refreshConnectedChannels(me);
+      else renderChannels(me.active_channels || ['Web']);
       const label = $('#api-status');
       if (label) {
         label.textContent = 'Сервис доступен';
       }
     } catch {
       setAPIStatus(false);
+    }
+  }
+
+  async function refreshConnectedChannels(me = null) {
+    if (!hasSession()) return;
+    if (Array.isArray(me?.active_channels)) {
+      renderChannels(me.active_channels);
+      return;
+    }
+    const generation = sessionGeneration;
+    try {
+      if (canTab('builder', 'connections')) {
+        const channelsData = await api('/api/v1/settings/channels');
+        if (generation !== sessionGeneration) return;
+        const configured = channelsData?.configured || {};
+        const active = ['Web'];
+        if (configured.telegram_token) active.push('Telegram');
+        if (configured.max_token) active.push('MAX');
+        if (configured.mail_user && configured.mail_imap_host && configured.mail_smtp_host) active.push('Email');
+        renderChannels(active);
+        return;
+      }
+      if (canTab('analytics')) {
+        const stats = await api('/api/stats', { cache: 'no-store' });
+        if (generation !== sessionGeneration) return;
+        renderChannels(Array.isArray(stats?.active_channels) ? stats.active_channels : ['Web']);
+        return;
+      }
+    } catch {
+      /* Keep existing channel indicators on transient error. */
     }
   }
 
@@ -745,7 +828,7 @@
       ? tickets
           .map(
             ticket =>
-              `<details class="history-row ticket-row" data-ticket-id="${ticket.id}" ${state.ticketRowsOpen?.has(`history:${ticket.id}`)?'open':''}><summary class="ticket-row-summary">${ticketRowSummary(ticket)}</summary><div class="history-detail">${ticket.rag_answer ? `<b>Предложенный регламент ИИ</b><div class="rag-mini">${regulationMarkup(ticket.rag_answer)}</div>` : ''}${ticket.operator_reply ? `<b>Ответ специалиста поддержки</b><div class="support-reply">${escapeHTML(ticket.operator_reply)}</div>` : ['closed', 'resolved'].includes(ticket.status) ? '<div class="support-reply">Ответ специалиста: тикет закрыт</div>' : '<p class="muted">Ответ специалиста пока не добавлен.</p>'}</div></details>`
+              `<details class="history-row ticket-row" data-ticket-id="${Number(ticket.id)}" ${state.ticketRowsOpen?.has(`history:${ticket.id}`)?'open':''}><summary class="ticket-row-summary">${ticketRowSummary(ticket)}</summary><div class="history-detail">${ticket.rag_answer ? `<b>Предложенный регламент ИИ</b><div class="rag-mini">${regulationMarkup(ticket.rag_answer)}</div>` : ''}${ticket.operator_reply ? `<b>Ответ специалиста поддержки</b><div class="support-reply">${escapeHTML(ticket.operator_reply)}</div>` : ['closed', 'resolved'].includes(ticket.status) ? '<div class="support-reply">Ответ специалиста: тикет закрыт</div>' : '<p class="muted">Ответ специалиста пока не добавлен.</p>'}</div></details>`
           )
           .join('')
       : `<p class="muted">${query ? 'Ничего не найдено. Попробуйте другой номер или слово.' : 'Пока нет обращений. Опишите проблему в форме — ответ появится здесь.'}</p>`;
@@ -772,8 +855,9 @@
     const title = operatorReply ? 'Ответ специалиста' : complete ? 'Обращение решено' : waiting ? 'Нашли инструкцию для вас' : 'Передано специалисту';
     const description = operatorReply ? 'Ответ сохранён в переписке ниже. Продолжайте диалог или подтвердите решение.' : complete ? 'Обращение закрыто. Решение останется в истории.' : waiting ? 'Выполните действия из регламента и сообщите, помогли ли они.' : ticket.rag_answer ? 'Регламент не помог. Специалист выбранного отдела продолжит работу.' : 'Готового регламента нет. Обращение направлено в нужный отдел.';
     const next = !complete && !waiting && !operatorReply ? '<p class="next-action">Переписка доступна ниже. Пока обращение открыто, вы можете дополнять его сообщениями.</p>' : '';
+    const aiTrace = window.FlowOpsWow?.renderAITrace?.(ticket, { open: true }) || '';
     result.classList.remove('empty');
-    result.innerHTML = `<div class="result-heading"><span class="ticket-reference">Обращение #${ticket.id}</span><span class="status ${statusClass(ticket.status)}">${escapeHTML(statusLabel(ticket.status))}</span></div><h2>${title}</h2><p class="result-description">${description}</p><div class="analysis-summary">${escapeHTML(ticket.extracted_summary || ticket.raw_text || 'Суть не выделена')}</div><dl class="routing-details"><div><dt>Ответственный отдел</dt><dd>${departmentTag(ticket.department)}</dd></div><div><dt>Приоритет</dt><dd>${priorityTag(ticket.priority)}</dd></div></dl>${next}`;
+    result.innerHTML = `<div class="result-heading"><span class="ticket-reference">Обращение #${Number(ticket.id)}</span><span class="status ${statusClass(ticket.status)}">${escapeHTML(statusLabel(ticket.status))}</span></div><h2>${title}</h2><p class="result-description">${description}</p><div class="analysis-summary">${escapeHTML(ticket.extracted_summary || ticket.raw_text || 'Суть не выделена')}</div><dl class="routing-details"><div><dt>Ответственный отдел</dt><dd>${departmentTag(ticket.department)}</dd></div><div><dt>Приоритет</dt><dd>${priorityTag(ticket.priority)}</dd></div></dl>${aiTrace}${next}`;
     $$('[data-feedback]', result).forEach(button => on(button, 'click', () => handleFeedback(ticket, result, button)));
   }
 
@@ -856,6 +940,27 @@
     const value = String(text || '').replace(/\r\n/g, '\n');
     const index = value.search(/\n(?:\n)?Уточнения (?:заявителя:|пропущены:)/);
     return (index < 0 ? value : value.slice(0, index)).trim();
+  }
+  function intakeContextMarkup(text) {
+    if (!['admin', 'operator'].includes(state.user?.role)) return '';
+    const value = String(text || '').replace(/\r\n/g, '\n');
+    const match = value.match(/\n(?:\n)?(Уточнения (?:заявителя:|пропущены:))\s*\n?([\s\S]*)$/);
+    if (!match) return '';
+    const lines = match[2].split('\n').map(line => line.trim()).filter(Boolean);
+    if (!lines.length) return '';
+    const heading = match[1].includes('пропущены') ? 'Уточнения пропущены заявителем' : 'Контекст для специалиста';
+    const rows = lines.map(line => {
+      const qIdx = line.indexOf('?');
+      if (qIdx >= 0) {
+        return `<div class="intake-context-item"><dt>${escapeHTML(line.slice(0, qIdx + 1))}</dt><dd>${escapeHTML(line.slice(qIdx + 1).trim() || '—')}</dd></div>`;
+      }
+      const cIdx = line.indexOf(':');
+      if (cIdx > 0 && cIdx < 80) {
+        return `<div class="intake-context-item"><dt>${escapeHTML(line.slice(0, cIdx))}</dt><dd>${escapeHTML(line.slice(cIdx + 1).trim() || '—')}</dd></div>`;
+      }
+      return `<div class="intake-context-item"><dd>${escapeHTML(line)}</dd></div>`;
+    }).join('');
+    return `<section class="intake-context"><h4>${escapeHTML(heading)}</h4><dl>${rows}</dl></section>`;
   }
 
   function prepareTicketRequest(email, text, details = {}, custom = {}) {
@@ -959,13 +1064,17 @@
   async function loadAudit() {
     const list = $('#audit-list');
     if (!list) return;
+    if (state.user?.permissions && !state.user.permissions.includes('audit_view')) {
+      list.innerHTML = '<p class="muted">Нет права просмотра журнала действий.</p>';
+      return;
+    }
     try {
       const entries = await api('/api/audit');
       list.innerHTML = entries.length
         ? entries
             .map(
               entry =>
-                `<article class="audit-entry"><time>${new Date(entry.created_at).toLocaleString('ru-RU')}</time><b>${escapeHTML(entry.event_type)}</b><span>${escapeHTML(entry.details || '')}</span>${entry.ticket_id ? `<small>Тикет #${entry.ticket_id}</small>` : ''}</article>`
+                `<article class="audit-entry"><time>${escapeHTML(new Date(entry.created_at).toLocaleString('ru-RU'))}</time><b>${escapeHTML(entry.event_type)}</b><span>${escapeHTML(entry.details || '')}</span>${entry.ticket_id ? `<small>Тикет #${Number(entry.ticket_id)}</small>` : ''}</article>`
             )
             .join('')
         : '<p class="muted">Записей пока нет.</p>';
@@ -1037,13 +1146,13 @@
   function restoreSectionRoute() {
     if (location.pathname.startsWith('/tickets/')) { renderTicketRoute(); return; }
     const route = window.FlowOpsRoutes.match(location.pathname);
-    let tab = route && canTab(route.tab) ? $(`.tab[data-tab="${route.tab}"]${route.panel ? `[data-settings-panel="${route.panel}"]` : ''}`) : $('.tab.active');
-    if (!tab || !canTab(tab.dataset.tab)) tab = $(`.tab[data-tab="${roleTabs[state.user?.role]?.[0]}"]`);
+    let tab = route && canTab(route.tab, route.panel || '') ? $(`.tab[data-tab="${route.tab}"]${route.panel ? `[data-settings-panel="${route.panel}"]` : ''}`) : $('.tab.active');
+    if (!tab || !canTab(tab.dataset.tab, tab.dataset.settingsPanel || '')) tab = $(`.tab[data-tab="${roleTabs[state.user?.role]?.[0]}"]`);
     restoringSectionRoute = true;
     try { tab?.click(); } finally { restoringSectionRoute = false; }
     // Keep QR parameters on the intake URL; inaccessible routes resolve to a permitted section.
     const path = window.FlowOpsRoutes.path(tab?.dataset.tab, tab?.dataset.settingsPanel);
-    if (path && (!route || !canTab(route.tab))) history.replaceState({}, '', path + (location.pathname === '/' ? location.search : ''));
+    if (path && (!route || !canTab(route.tab, route.panel || ''))) history.replaceState({}, '', path + (location.pathname === '/' ? location.search : ''));
   }
   let ticketRouteVersion = 0;
   function navigateTicket(id) {
@@ -1078,9 +1187,15 @@
         window.FlowOpsSupportUI?.openOperator(ticket.id);
         card.querySelector('.work-status').before($('#operator-dialogue'));
         card.querySelector('[data-open-dialogue]')?.remove();
+        window.FlowOpsWow?.attachAITrace?.(card, ticket);
+        window.FlowOpsWow?.attachOneCContext?.(card, ticket);
         window.FlowOpsAnalytics?.attachTimeline(card,ticket);
         window.FlowOpsCopilot?.attach(card,ticket);
-      } else if (state.user?.role === 'employee') { window.FlowOpsSupportUI?.open(ticket.id); window.FlowOpsAnalytics?.attachTimeline($('#ticket-detail-content'),ticket); }
+      } else if (state.user?.role === 'employee') {
+        window.FlowOpsSupportUI?.open(ticket.id);
+        window.FlowOpsWow?.attachAITrace?.($('#ticket-detail-content'), ticket, { open: true });
+        window.FlowOpsAnalytics?.attachTimeline($('#ticket-detail-content'),ticket);
+      }
  window.FlowOpsTicketFields?.attach($('#ticket-detail-content'),ticket);
  window.FlowOpsOperations?.attach($('#ticket-detail-content'),ticket);
     } catch (error) {
@@ -1090,9 +1205,17 @@
   }
   function leaveTicketContent() {
     const operator = $('#operator-dialogue');
-    if (operator) { operator.hidden = true; $('#ticket-list').before(operator); }
+    if (operator) {
+      window.FlowOpsTicketFields?.cleanup?.(operator);
+      operator.hidden = true;
+      $('#ticket-list')?.before(operator);
+    }
     const employee = $('#employee-dialogue');
-    if (employee) { employee.hidden = true; $('#analysis-result').after(employee); }
+    if (employee) {
+      window.FlowOpsTicketFields?.cleanup?.(employee);
+      employee.hidden = true;
+      $('#analysis-result')?.after(employee);
+    }
     $('#ticket-detail-content')?.replaceChildren();
   }
   function leaveTicketRoute() {
@@ -1105,11 +1228,11 @@
   }
 
   function ticketRowSummary(ticket, indicator = false) {
-    const title = `ID ${ticket.id}: ${ticketRowTitle(ticket)}`;
+    const title = `ID ${Number(ticket.id)}: ${ticketRowTitle(ticket)}`;
     const status = statusLabel(ticket.status);
     const compactStatus=({new:'Новый',in_progress:'В работе',closed:'Закрыт'}[ticket.display_status]) || {new:'Новый',awaiting_confirmation:'Ждёт подтверждения',assigned_to_operator:'В работе',auto_resolved:'Закрыт',resolved:'Есть ответ',closed:'Закрыт'}[ticket.status]||status;
     const date = new Date(ticket.created_at).toLocaleDateString('ru-RU',{day:'numeric',month:'short',year:'numeric'});
-    return `<span class="ticket-row-status" title="${escapeHTML(status)}">${escapeHTML(compactStatus)}</span><a class="ticket-row-title" href="/tickets/${ticket.id}" title="${escapeHTML(title)}">${escapeHTML(title)}</a><time class="ticket-row-date" datetime="${escapeHTML(ticket.created_at)}">${escapeHTML(date)}</time>${indicator?`<span class="ticket-unread-dot" data-unread="${Boolean(ticket.unread_employee_message)}" role="img" aria-label="Новое обращение или сообщение сотрудника" aria-hidden="${!ticket.unread_employee_message}"></span>`:''}`;
+    return `<span class="ticket-row-status" title="${escapeHTML(status)}">${escapeHTML(compactStatus)}</span><a class="ticket-row-title" href="/tickets/${Number(ticket.id)}" title="${escapeHTML(title)}">${escapeHTML(title)}</a><time class="ticket-row-date" datetime="${escapeHTML(ticket.created_at)}">${escapeHTML(date)}</time>${indicator?`<span class="ticket-unread-dot" data-unread="${Boolean(ticket.unread_employee_message)}" role="img" aria-label="Новое обращение или сообщение сотрудника" aria-hidden="${!ticket.unread_employee_message}"></span>`:''}`;
   }
 
   function setTicketUnread(id, unread) {
@@ -1119,22 +1242,25 @@
 
   let closureReasonLabels = {solved:'Вопрос решён',duplicate:'Дубликат обращения',cancelled:'Отменено сотрудником',no_response:'Нет ответа сотрудника',out_of_scope:'Вне зоны поддержки',other:'Другая причина',unspecified:'Причина не указана'};
   function ticketCard(ticket, scope = 'queue') {
+    const ticketId = Number(ticket.id);
+    const safeScope = escapeHTML(scope);
+    const isClosed = ['closed', 'auto_resolved'].includes(ticket.status);
     const departmentCodes = [...new Set([...(state.departmentCodes || ['IT', 'Billing', 'HR', 'Accounting', 'Facilities', 'General']), ticket.department].filter(Boolean))];
     const priorityCodes = ['high', 'medium', 'low'];
     const piiBadge =
       Number(ticket.pii_masked_count) > 0
         ? `<div class="pii-badge">ПДн обезличены перед отправкой в ИИ (скрыто: ${Number(ticket.pii_masked_count)} — ${escapeHTML((ticket.pii_masked_types || []).join(', '))})</div>`
         : '';
-    return `<details class="ticket-row" data-ticket-id="${ticket.id}" ${state.ticketRowsOpen?.has(`queue:${ticket.id}`)?'open':''}><summary class="ticket-row-summary">${ticketRowSummary(ticket,true)}</summary><article class="ticket-card" data-id="${ticket.id}" data-status="${escapeHTML(ticket.status)}" data-closure-reason="${escapeHTML(ticket.closure_reason || '')}"><div class="ticket-top"><span class="ticket-id">#${ticket.id} · ${new Date(ticket.created_at).toLocaleString('ru-RU')}</span><span class="ticket-email">${escapeHTML(ticket.requester_email || (/^(tg:|max:)/.test(ticket.user_email || '') ? 'Почта не привязана' : ticket.user_email) || 'Email не указан')}</span></div><div class="ticket-assignment"><select data-field="department" aria-label="Отдел">${departmentCodes
+    return `<details class="ticket-row" data-ticket-id="${ticketId}" ${state.ticketRowsOpen?.has(`queue:${ticketId}`)?'open':''}><summary class="ticket-row-summary">${ticketRowSummary(ticket,true)}</summary><article class="ticket-card" data-id="${ticketId}" data-status="${escapeHTML(ticket.status)}" data-closure-reason="${escapeHTML(ticket.closure_reason || '')}"><div class="ticket-top"><span class="ticket-id">#${ticketId} · ${escapeHTML(new Date(ticket.created_at).toLocaleString('ru-RU'))}</span><span class="ticket-email">${escapeHTML(ticket.requester_email || (/^(tg:|max:)/.test(ticket.user_email || '') ? 'Почта не привязана' : ticket.user_email) || 'Email не указан')}</span></div><div class="ticket-assignment"><select data-field="department" aria-label="Отдел" ${isClosed ? 'disabled' : ''}>${departmentCodes
       .map(
         item => `<option value="${escapeHTML(item)}" ${item === ticket.department ? 'selected' : ''}>${escapeHTML(departments[item] || item)}</option>`
       )
-      .join('')}</select><select data-field="priority" aria-label="Приоритет">${priorityCodes
-      .map(item => `<option value="${item}" ${item === ticket.priority ? 'selected' : ''}>${priorities[item]}</option>`)
-      .join('')}</select></div>${piiBadge}<h3 class="ticket-summary">${escapeHTML(ticket.subject || ticket.extracted_summary || 'Без выделенной сути')}</h3><details class="original-request"><summary>Исходное обращение</summary><p class="ticket-raw">${escapeHTML(originalRequestText(ticket.raw_text))}</p></details><div class="ticket-meta">${departmentTag(ticket.department)}${priorityTag(ticket.priority)}${channelTag(ticket.channel)}<span class="status ${statusClass(ticket.status)}">${escapeHTML(statusLabel(ticket.status))}</span></div>${ticket.rag_answer ? `<div class="rag-mini"><b>Предложенный регламент</b><br>${regulationMarkup(ticket.rag_answer)}</div>` : ''}${ticket.operator_reply ? `<div class="operator-reply existing"><b>Отправленный ответ</b><p>${escapeHTML(ticket.operator_reply)}</p></div>` : ''}<div class="work-status"><span data-work-time="${ticket.id}">Время пока не учитывается</span><button type="button" class="secondary-button" data-action="work-pause" hidden>Пауза</button></div><div class="operator-reply reply-composer"><label class="rag-check"><input type="checkbox" data-rag-toggle> Пополнить базу знаний этим решением</label><select data-rag-department aria-label="Категория регламента"><option value="General">Общее / Авто (без отдела)</option>${departmentCodes
+      .join('')}</select><select data-field="priority" aria-label="Приоритет" ${isClosed ? 'disabled' : ''}>${priorityCodes
+      .map(item => `<option value="${escapeHTML(item)}" ${item === ticket.priority ? 'selected' : ''}>${escapeHTML(priorities[item])}</option>`)
+      .join('')}</select></div>${piiBadge}<h3 class="ticket-summary">${escapeHTML(ticket.subject || ticket.extracted_summary || 'Без выделенной сути')}</h3><details class="original-request"><summary>Исходное обращение</summary><p class="ticket-raw">${escapeHTML(originalRequestText(ticket.raw_text))}</p></details>${intakeContextMarkup(ticket.raw_text)}<div class="ticket-meta">${departmentTag(ticket.department)}${priorityTag(ticket.priority)}${channelTag(ticket.channel)}<span class="status ${statusClass(ticket.status)}">${escapeHTML(statusLabel(ticket.status))}</span></div>${ticket.rag_answer ? `<div class="rag-mini"><b>Предложенный регламент</b><br>${regulationMarkup(ticket.rag_answer)}</div>` : ''}${ticket.operator_reply ? `<div class="operator-reply existing"><b>Отправленный ответ</b><p>${escapeHTML(ticket.operator_reply)}</p></div>` : ''}<div class="work-status"><span data-work-time="${ticketId}">Время пока не учитывается</span><button type="button" class="secondary-button" data-action="work-pause" hidden>Пауза</button></div><div class="operator-reply reply-composer"><label class="rag-check"><input type="checkbox" data-rag-toggle> Пополнить базу знаний этим решением</label><select data-rag-department aria-label="Категория регламента"><option value="General">Общее / Авто (без отдела)</option>${departmentCodes
       .filter(item => item !== 'General')
       .map(item => `<option value="${escapeHTML(item)}">${escapeHTML(departments[item] || item)}</option>`)
-      .join('')}</select><label class="reply-label">Ответ сотруднику<textarea data-reply aria-label="Ответ сотруднику" placeholder="Напишите решение или ответ для сотрудника..." rows="4"></textarea></label><input class="rag-title" data-rag-title placeholder="Название регламента (необязательно)" hidden><select class="rag-ttl" data-rag-ttl hidden><option value="0">Бессрочно</option><option value="15">Демо-таймер: 15 секунд</option><option value="1800">На 30 минут</option><option value="7200">На 2 часа</option></select><input class="rag-keywords" data-rag-keywords placeholder="Ключевые слова через запятую" hidden><button type="button" class="reply-button" data-action="reply">Отправить</button></div><div class="ticket-bottom"><div class="ticket-controls"><button type="button" class="close" data-action="close" popovertarget="close-ticket-${scope}-${ticket.id}">Закрыть тикет</button><div id="close-ticket-${scope}-${ticket.id}" class="close-ticket-choice" popover><h3>Причина закрытия</h3><label>Выберите причину<select data-close-reason><option value="">Выберите…</option>${Object.entries(closureReasonLabels).filter(([key])=>key!=='unspecified').map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}</select></label><p class="field-help">Клик снаружи или Escape отменяет выбор.</p><button type="button" class="close" data-confirm-close>Закрыть тикет</button></div></div></div></article></details>`;
+      .join('')}</select><label class="reply-label">Ответ сотруднику<textarea data-reply aria-label="Ответ сотруднику" placeholder="Напишите решение или ответ для сотрудника..." rows="4"></textarea></label><input class="rag-title" data-rag-title placeholder="Название регламента (необязательно)" hidden><select class="rag-ttl" data-rag-ttl hidden><option value="0">Бессрочно</option><option value="15">Демо-таймер: 15 секунд</option><option value="1800">На 30 минут</option><option value="7200">На 2 часа</option></select><input class="rag-keywords" data-rag-keywords placeholder="Ключевые слова через запятую" hidden><button type="button" class="reply-button" data-action="reply">Отправить</button></div><div class="ticket-bottom"><div class="ticket-controls"><button type="button" class="close" data-action="close" popovertarget="close-ticket-${safeScope}-${ticketId}">Закрыть тикет</button><div id="close-ticket-${safeScope}-${ticketId}" class="close-ticket-choice" popover><h3>Причина закрытия</h3><label>Выберите причину<select data-close-reason><option value="">Выберите…</option>${Object.entries(closureReasonLabels).filter(([key])=>key!=='unspecified').map(([value,label])=>`<option value="${escapeHTML(value)}">${escapeHTML(label)}</option>`).join('')}</select></label><p class="field-help">Клик снаружи или Escape отменяет выбор.</p><button type="button" class="close" data-confirm-close>Закрыть тикет</button></div></div></div></article></details>`;
   }
 
   function bindTicketControls(card) {
@@ -1158,6 +1284,7 @@
     const close = card.querySelector('[data-action="close"]');
     const status = card.dataset.status;
     if (status === 'closed' || status === 'auto_resolved') {
+      card.querySelectorAll('select[data-field]').forEach(select => { select.disabled = true; });
       if (close) {
         close.disabled = true;
         close.textContent = 'Закрыт';
@@ -1202,13 +1329,17 @@
       toast('Введите ответ сотруднику');
       return;
     }
+    const generation = sessionGeneration;
+    const text = reply.value.trim();
     if (button) button.disabled = true;
     try {
       await api(`/api/tickets/${id}/messages`, {
         method: 'POST',
-        body: JSON.stringify(window.FlowOpsSupportUI.replyRequest(id,reply.value.trim()))
+        body: JSON.stringify(window.FlowOpsSupportUI.replyRequest(id, text))
       });
+      if (generation !== sessionGeneration) return;
       if (String(workState.id) === String(id)) await trackWork(id, 'pause');
+      if (generation !== sessionGeneration) return;
       const toggle = card.querySelector('[data-rag-toggle]');
       if (toggle && toggle.checked) {
         const ticket = state.tickets.find(item => String(item.id) === String(id)) || {raw_text:''};
@@ -1232,21 +1363,34 @@
             keywords: supplied,
             ttl_seconds: Number(ttlInput ? ttlInput.value : 0),
             kind: Number(ttlInput ? ttlInput.value : 0) > 0 ? 'incident' : 'permanent',
-            content: reply.value.trim()
+            content: text
           })
         });
-        toast('Ответ отправлен, регламент добавлен в базу знаний');
+        if (generation !== sessionGeneration) return;
+        toast('Ответ отправлен, создан черновик регламента (ожидает согласования)');
       } else {
         toast('Ответ отправлен сотруднику');
       }
       state.replyDrafts.delete(String(id));
       window.FlowOpsSupportUI.replySent(id);
+      if (card.isConnected) {
+        reply.value = '';
+        if (toggle) {
+          toggle.checked = false;
+          card.querySelectorAll('[data-rag-keywords], [data-rag-title], [data-rag-ttl]').forEach(field => { field.hidden = true; });
+        }
+        const titleEl = card.querySelector('[data-rag-title]'); if (titleEl) titleEl.value = '';
+        const kwEl = card.querySelector('[data-rag-keywords]'); if (kwEl) kwEl.value = '';
+        const ttlEl = card.querySelector('[data-rag-ttl]'); if (ttlEl) ttlEl.value = '0';
+      }
+      if (location.pathname === `/tickets/${id}`) {
+        window.FlowOpsSupportUI?.refresh?.(id, true);
+      }
       await loadOperator(true);
-      if (location.pathname === `/tickets/${id}`) renderTicketRoute();
     } catch (error) {
-      toast(error.message);
+      if (generation === sessionGeneration) toast(error.message);
     } finally {
-      if (button) button.disabled = false;
+      if (generation === sessionGeneration && button) button.disabled = false;
     }
   }
 
@@ -1279,8 +1423,8 @@
   function updateWidgetPreview() {
     const title = $('#widget-title')?.value.trim() || 'Онлайн-поддержка';
     const greeting = $('#widget-greeting')?.value.trim() || 'Здравствуйте! Чем мы можем помочь?';
-    let color = $('#widget-color-text')?.value.trim() || '#0f766e';
-    if (!/^#[0-9a-f]{6}$/i.test(color)) color = $('#widget-color')?.value || '#0f766e';
+    let color = $('#widget-color-text')?.value.trim() || '#0b5367';
+    if (!/^#[0-9a-f]{6}$/i.test(color)) color = $('#widget-color')?.value || '#0b5367';
     const previewTitle = $('#preview-title');
     const previewGreeting = $('#preview-greeting');
     const previewLauncher = $('#preview-launcher');
@@ -1306,6 +1450,7 @@
       if ($('#widget-greeting')) $('#widget-greeting').value = result.greeting;
       if ($('#widget-color-text')) $('#widget-color-text').value = result.color;
       if ($('#widget-color')) $('#widget-color').value = result.color;
+      builderDirty.widget = false;
       updateWidgetPreview();
       toast('Настройки виджета сохранены');
     } catch (error) {
@@ -1314,9 +1459,10 @@
   }
 
   async function loadWidgetConfig() {
-    if (!hasSession()) return;
+    if (!hasSession() || builderDirty.widget) return;
     try {
       const config = await api('/api/v1/widget/config');
+      if (builderDirty.widget) return;
       if ($('#widget-title')) $('#widget-title').value = config.title;
       if ($('#widget-greeting')) $('#widget-greeting').value = config.greeting;
       if ($('#widget-color-text')) $('#widget-color-text').value = config.color;
@@ -1336,7 +1482,7 @@
         ? keys
             .map(
               key =>
-                `<tr><td>${escapeHTML(key.name)}</td><td><code>${escapeHTML(key.key_prefix)}…</code></td><td>${escapeHTML(key.scope)}${key.allowed_origin ? `<small>${escapeHTML(key.allowed_origin)}</small>` : ''}</td><td>${new Date(key.created_at).toLocaleString('ru-RU')}</td><td>${key.last_used_at ? new Date(key.last_used_at).toLocaleString('ru-RU') : '—'}</td><td>${key.is_active ? `<button type="button" class="danger-button" data-revoke-key="${key.id}">Отозвать</button>` : '<span class="muted">Отозван</span>'}</td></tr>`
+                `<tr><td>${escapeHTML(key.name)}</td><td><code>${escapeHTML(key.key_prefix)}…</code></td><td>${escapeHTML(key.scope)}${key.allowed_origin ? `<small>${escapeHTML(key.allowed_origin)}</small>` : ''}</td><td>${escapeHTML(new Date(key.created_at).toLocaleString('ru-RU'))}</td><td>${key.last_used_at ? escapeHTML(new Date(key.last_used_at).toLocaleString('ru-RU')) : '—'}</td><td>${key.is_active ? `<button type="button" class="danger-button" data-revoke-key="${escapeHTML(key.id)}">Отозвать</button>` : '<span class="muted">Отозван</span>'}</td></tr>`
             )
             .join('')
         : '<tr><td colspan="6">Ключи пока не выпущены.</td></tr>';
@@ -1420,19 +1566,29 @@
     );
   }
 
-  async function loadBuilderSettings() {
+  async function loadBuilderSettings({ forceStyle = false } = {}) {
     try {
-      const config = await api('/api/v1/settings/builder');
-      builderDepartments = config.departments || [];
-      renderBuilderDepartments();
-      if ($('#builder-tone')) $('#builder-tone').value = config.tone || 'friendly';
-      if ($('#builder-start-template')) $('#builder-start-template').value = config.start_template || '';
-      if ($('#builder-handoff-template')) $('#builder-handoff-template').value = config.handoff_template || '';
-      if ($('#builder-signature')) $('#builder-signature').value = config.signature || '';
+      if (forceStyle || !builderDirty.style) {
+        const config = await api('/api/v1/settings/builder');
+        if (forceStyle || !builderDirty.style) {
+          builderDepartments = config.departments || [];
+          renderBuilderDepartments();
+          if ($('#builder-tone')) $('#builder-tone').value = config.tone || 'friendly';
+          if ($('#builder-start-template')) $('#builder-start-template').value = config.start_template || '';
+          if ($('#builder-handoff-template')) $('#builder-handoff-template').value = config.handoff_template || '';
+          if ($('#builder-signature')) $('#builder-signature').value = config.signature || '';
+        }
+      }
 
       const channelsData = await api('/api/v1/settings/channels');
+      const configured = channelsData.configured || {};
+      const activeList = ['Web'];
+      if (configured.telegram_token) activeList.push('Telegram');
+      if (configured.max_token) activeList.push('MAX');
+      if (configured.mail_user && configured.mail_imap_host && configured.mail_smtp_host) activeList.push('Email');
+      renderChannels(activeList);
+
       $$('[data-channel-card]').forEach(card => {
-        const configured = channelsData.configured || {};
         const metadata = (channelsData.channels || {})[card.dataset.channelCard] || {};
         const name = card.dataset.channelCard;
         const active =
@@ -1483,6 +1639,7 @@
         })
       });
       builderDepartments = departmentsList;
+      builderDirty.style = false;
       applyDepartments(departmentsList);
       renderBuilderDepartments();
       toast('Настройки конструктора сохранены');
@@ -1513,6 +1670,7 @@
         method: 'PUT',
         body: JSON.stringify(channelConfigPayload(name))
       });
+      builderDirty.channels = false;
       toast(result.restart_required ? 'Канал сохранён и запущен' : 'Настройки канала сохранены');
       await loadBuilderSettings();
     } catch (error) {
@@ -1524,6 +1682,7 @@
     if (!name) return;
     try {
       await api(`/api/v1/settings/channels/${name}`, { method: 'DELETE' });
+      builderDirty.channels = false;
       await loadBuilderSettings();
       toast('Канал отключён');
     } catch (error) {
@@ -1545,17 +1704,31 @@
         return;
       }
     }
-    const status = $('.channel-status', $(`[data-channel-card="${name}"]`));
-    if (status) status.textContent = 'Проверяем…';
+    const card = $(`[data-channel-card="${name}"]`);
+    const status = $('.channel-status', card);
+    if (status) {
+      status.textContent = 'Проверяем…';
+      status.classList.remove('configured');
+    }
     try {
       const result = await api(`/api/v1/settings/channels/${name}/check`, { method: 'POST', body: '{}' });
       if (status) {
-        status.textContent = result.ok ? result.message || 'Связь установлена' : `Ошибка: ${result.message}`;
+        status.textContent = result.ok ? result.message || 'Связь установлена' : `Ошибка: ${result.message || 'проверка не прошла'}`;
         status.classList.toggle('configured', !!result.ok);
       }
-      await loadBuilderSettings();
+      if (result.ok) {
+        const disable = $('[data-disable-channel]', card);
+        if (disable) disable.hidden = false;
+        const ownerElement = $(`[data-channel-owner="${name}"]`, card);
+        const owner = result.bot_username ? `@${result.bot_username}` : result.email_user || result.bot_name || '';
+        if (ownerElement && owner) ownerElement.textContent = `Подключено: ${owner}`;
+        refreshConnectedChannels();
+      }
     } catch (error) {
-      if (status) status.textContent = error.message;
+      if (status) {
+        status.textContent = `Ошибка: ${error.message}`;
+        status.classList.remove('configured');
+      }
     }
   }
 
@@ -1594,8 +1767,8 @@
           .join('')}`;
       }
       if (input) input.value = '';
-      await loadKnowledge();
-      toast(`Сгенерировано регламентов: ${Number(count)}`);
+      await window.FlowOpsKnowledge?.refresh?.();
+      toast(`Сгенерировано черновиков регламентов: ${Number(count)}`);
     } catch (error) {
       toast(error.message);
     } finally {
@@ -1691,7 +1864,15 @@
       const ticket = state.tickets.find(item => String(item.id) === String(id));
       if (ticket) ticket.status = changes.status || ticket.status;
       await loadOperator(true);
-      toast(changes.status === 'closed' ? `Тикет #${id} закрыт` : `Тикет #${id} взят в работу`);
+      toast(
+        changes.status === 'closed'
+          ? `Тикет #${id} закрыт`
+          : changes.department && !changes.priority
+            ? `Отдел тикета #${id} обновлён`
+            : changes.priority && !changes.department
+              ? `Приоритет тикета #${id} обновлён`
+              : `Тикет #${id} обновлён`
+      );
       return true;
     } catch (error) {
       toast(error.message);
@@ -1834,7 +2015,7 @@
 
     $$('.tab').forEach(tab =>
       on(tab, 'click', () => {
-        if (!canTab(tab.dataset.tab)) return;
+        if (!canTab(tab.dataset.tab, tab.dataset.settingsPanel || '')) return;
         const wasBuilder = $('#builder')?.classList.contains('active');
         leaveTicketRoute();
         const sectionPath = window.FlowOpsRoutes.path(tab.dataset.tab, tab.dataset.settingsPanel);
@@ -1843,7 +2024,11 @@
         if (!restoringSectionRoute && path && location.pathname + location.search !== path) history.pushState({}, '', path);
         $$('.tab, .view').forEach(element => element.classList.remove('active'));
         tab.classList.add('active');
-        if (tab.closest('#settings-nav')) $('#settings-nav').open = true;
+        if (tab.closest('#settings-nav')) {
+          $('#settings-nav').open = window.innerWidth > 850;
+        } else if ($('#settings-nav')?.open) {
+          $('#settings-nav').open = false;
+        }
         if (tab.dataset.tab === 'builder') selectSettingsPanel(tab.dataset.settingsPanel);
         $$('.tab').forEach(item => item.setAttribute('aria-current', item === tab ? 'page' : 'false'));
         const view = $(`#${tab.dataset.tab}`);
@@ -1859,7 +2044,6 @@
         if (tab.dataset.tab === 'analytics') loadAnalytics();
         if (tab.dataset.tab === 'optimization') window.FlowOpsOptimization?.refresh();
         if (tab.dataset.tab === 'admin') { loadMembers(); loadAudit(); }
-        if (tab.dataset.tab === 'knowledge') loadKnowledge();
         if (tab.dataset.tab === 'knowledge-review') window.FlowOpsKnowledge?.refresh();
         if (tab.dataset.tab === 'notifications') window.FlowOpsNotifications?.refresh();
  if (['workflows','workflow-tasks','assets','process-analytics','reports'].includes(tab.dataset.tab)) window.FlowOpsOperations?.refresh(tab.dataset.tab);
@@ -1936,8 +2120,14 @@
 
     on($('#add-builder-department'), 'click', () => {
       builderDepartments.push({ name: '', description: '' });
+      builderDirty.style = true;
       renderBuilderDepartments();
     });
+    for (const evt of ['input', 'change']) {
+      on($('[data-settings-section="communication"]'), evt, () => { builderDirty.style = true; });
+      on($('[data-settings-section="widget"] .widget-settings'), evt, () => { builderDirty.widget = true; });
+      on($('[data-settings-section="connections"]'), evt, () => { builderDirty.channels = true; });
+    }
     on($('#save-builder-style'), 'click', saveBuilderSettings);
     $$('[data-disable-channel]').forEach(button =>
       on(button, 'click', () => disableBuilderChannel(button.closest('[data-channel-card]')?.dataset.channelCard))
@@ -1970,14 +2160,39 @@
     });
 
     on(document, 'click', event => {
+      const settingsNav = $('#settings-nav');
+      if (settingsNav?.open && !event.target.closest('#settings-nav')) {
+        settingsNav.open = false;
+      }
       if (event.target.closest('[data-ticket-back]')) {
         event.preventDefault(); leaveTicketRoute();
         $(`.tab[data-tab="${canTab('operator')?'operator':canTab('employee')?'employee':roleTabs[state.user?.role]?.[0]}"]`)?.click(); return;
       }
-      const analyticsLink = event.target.closest('[data-analytics-ticket]');
-      if(analyticsLink && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey){event.preventDefault();navigateTicket(analyticsLink.dataset.analyticsTicket);return;}
+      const unmodified = event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
+      const ticketLink = event.target.closest('[data-analytics-ticket], [data-spa-ticket]');
+      if (ticketLink && unmodified) {
+        const targetId = ticketLink.dataset.analyticsTicket || ticketLink.dataset.spaTicket;
+        if (targetId) { event.preventDefault(); navigateTicket(targetId); return; }
+      }
+      const tabLink = event.target.closest('[data-spa-tab]');
+      if (tabLink && unmodified) {
+        const targetTab = tabLink.dataset.spaTab;
+        const tabBtn = targetTab && $(`.tab[data-tab="${targetTab}"]`);
+        if (tabBtn && canTab(targetTab)) { event.preventDefault(); tabBtn.click(); return; }
+      }
+      const viewAnchor = event.target.closest('.view a[href]');
+      if (viewAnchor && unmodified && !viewAnchor.hasAttribute('download') && viewAnchor.target !== '_blank') {
+        const href = viewAnchor.getAttribute('href') || '';
+        const ticketMatch = href.match(/^\/tickets\/(\d+)\/?$/);
+        if (ticketMatch) { event.preventDefault(); navigateTicket(ticketMatch[1]); return; }
+        const matchedRoute = window.FlowOpsRoutes?.match?.(href);
+        if (matchedRoute && canTab(matchedRoute.tab, matchedRoute.panel || '')) {
+          const btn = $(`.tab[data-tab="${matchedRoute.tab}"]${matchedRoute.panel ? `[data-settings-panel="${matchedRoute.panel}"]` : ''}`);
+          if (btn) { event.preventDefault(); btn.click(); return; }
+        }
+      }
       const summary = event.target.closest('.ticket-row-summary');
-      if (!summary || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      if (!summary || !unmodified) return;
       const id = summary.closest('[data-ticket-id]')?.dataset.ticketId;
       if (id) { event.preventDefault(); navigateTicket(id); }
     });
@@ -1992,8 +2207,9 @@
     }));
 
     selectSettingsPanel();
-    on(document, 'keydown', event => { if (event.key === 'Escape' && $('#settings-nav').open) { $('#settings-nav').open = false; $('#settings-nav summary').focus(); } });
+    on(document, 'keydown', event => { if (event.key === 'Escape' && $('#settings-nav')?.open) { $('#settings-nav').open = false; $('#settings-nav summary')?.focus(); } });
 
+    window.FlowOpsWow?.init?.();
     restoreSession();
 
     on(document, 'visibilitychange', () => { if (!document.hidden && authReady) checkAPI(); });
@@ -2013,12 +2229,25 @@
       if (!document.hidden && authReady) {
         if (++heartbeat % 6 === 0) checkAPI();
         if ($('#operator')?.classList.contains('active')) loadOperator();
-        if ($('#analytics')?.classList.contains('active')) loadAnalytics();
       }
     }, 5000);
   }
 
-  window.FlowOpsSupport={originalRequestText,can:permission=>!state.user?.permissions||state.user.permissions.includes(permission),closureReasons:()=>Object.entries(closureReasonLabels).filter(([id])=>id!=='unspecified'),departmentsChanged:applyDepartments,organizationChanged:c=>{
+  async function switchDemoSession(user) {
+    sessionGeneration++;
+    bindTabMember(user?.id || '');
+    clearWorkspaceData();
+    const role = user?.role || '';
+    const defaultTab = roleTabs[role]?.[0];
+    const defaultPath = defaultTab ? window.FlowOpsRoutes?.path?.(defaultTab) : '/';
+    if (defaultPath) history.replaceState({}, '', defaultPath);
+    return restoreSession(user || null);
+  }
+
+  window.FlowOpsSupport={originalRequestText,csrfToken,currentUser:()=>state.user,switchDemoSession,ticketUpdated:(id,patch)=>{
+    if(patch?.workflow_status && location.pathname===`/tickets/${id}`) renderTicketRoute();
+    loadOperator(true);
+  },can:permission=>!state.user?.permissions||state.user.permissions.includes(permission),closureReasons:()=>Object.entries(closureReasonLabels).filter(([id])=>id!=='unspecified'),departmentsChanged:applyDepartments,organizationChanged:c=>{
     if(c.name)$('#workspace-name-label').textContent=c.name;
     window.FlowOpsAnalytics?.setTimezone(c.timezone);
     if(Array.isArray(c.closure_reasons)){closureReasonLabels={unspecified:'Причина не указана',...Object.fromEntries(c.closure_reasons.map(x=>[x.id,x.label]))};}
