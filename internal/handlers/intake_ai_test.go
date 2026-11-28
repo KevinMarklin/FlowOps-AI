@@ -8,7 +8,6 @@ import (
 	"flowops-ai/internal/security"
 	"flowops-ai/internal/settings"
 	"net/http/httptest"
-	"reflect"
 	"strings"
 	"testing"
 )
@@ -52,8 +51,8 @@ func TestContextualIntakeRespectsPolicyAndInputBeforeGenerator(t *testing.T) {
 			}
 			fallback := intake.EvaluateWithLimit(tc.message, tc.details, tc.limit)
 			result := h.contextualIntakePlan(context.Background(), tc.message, tc.details, tc.limit, tc.policy, fallback)
-			if !reflect.DeepEqual(result, fallback) {
-				t.Fatalf("fallback changed: %+v", result)
+			if !result.Ready || len(result.Fields) != 0 || result.Source == "model" {
+				t.Fatalf("backend invented questions: %+v", result)
 			}
 		})
 	}
@@ -79,8 +78,8 @@ func TestContextualIntakeRejectsInvalidModelPlans(t *testing.T) {
 			h.structuredGenerator = func(context.Context, string, string) (string, bool, error) { return response, true, nil }
 			fallback := intake.Evaluate("Не работает проектор", intake.Details{})
 			result := h.contextualIntakePlan(context.Background(), "Не работает проектор", intake.Details{}, 3, settings.AIPolicy{}, fallback)
-			if !reflect.DeepEqual(result, fallback) {
-				t.Fatalf("invalid model plan accepted: %+v", result)
+			if !result.Ready || len(result.Fields) != 0 || result.Source != "unavailable" {
+				t.Fatalf("invalid model output became questions: %+v", result)
 			}
 		})
 	}
@@ -112,7 +111,7 @@ func TestContextualIntakeUnavailableFallsBackAndReadyPlanIsAccepted(t *testing.T
 		}
 		fallback := intake.Evaluate("Не работает проектор", intake.Details{})
 		plan := h.contextualIntakePlan(context.Background(), "Не работает проектор", intake.Details{}, 3, settings.AIPolicy{}, fallback)
-		if fail && !reflect.DeepEqual(plan, fallback) || !fail && (!plan.Ready || len(plan.Fields) != 0) {
+		if fail && (!plan.Ready || len(plan.Fields) != 0 || plan.Source != "unavailable") || !fail && (!plan.Ready || len(plan.Fields) != 0) {
 			t.Fatalf("invalid readiness/fallback: %+v", plan)
 		}
 	}
@@ -155,48 +154,87 @@ func TestContextualIntakeCacheSeparatesTenants(t *testing.T) {
 	}
 }
 
-func TestContextualIntakeStopsAtCompleteCoreFacts(t *testing.T) {
+func TestModelDecidesDocumentQuestionsWithoutTopicBypass(t *testing.T) {
+	for _, message := range []string{"Хочу получить выписку трудовой книжки", "Как получить справку?", "Нужно оформить отпуск", "Не могу подключиться к VPN"} {
+		calls := 0
+		h := &TicketsHandler{structuredGenerator: func(_ context.Context, system, text string) (string, bool, error) {
+			calls++
+			return `{"ready":false,"fields":[{"label":"Для какой цели нужен результат?","hint":"Уточните назначение"}]}`, true, nil
+		}}
+		plan := h.IntakePlan(context.Background(), message, intake.Details{})
+		if calls != 1 || plan.Ready || len(plan.Fields) != 1 || plan.Fields[0].Label != "Для какой цели нужен результат?" || !strings.HasPrefix(plan.Fields[0].Key, "ai_") || plan.Source != "model" {
+			t.Fatalf("model decision overridden: %s %+v calls=%d", message, plan, calls)
+		}
+	}
+}
+
+func TestModelQuestionAnswerHistoryAndBudget(t *testing.T) {
+	h := &TicketsHandler{}
+	calls := 0
+	h.structuredGenerator = func(_ context.Context, system, text string) (string, bool, error) {
+		calls++
+		if calls == 1 {
+			return `{"ready":false,"fields":[{"label":"Для какой цели нужна выписка?","hint":""}]}`, true, nil
+		}
+		if !strings.Contains(text, "Для банка") || !strings.Contains(text, "Для какой цели нужна выписка?") {
+			t.Fatal("question history lost", text)
+		}
+		return `{"ready":false,"fields":[{"label":"В каком формате подготовить выписку?","hint":""}]}`, true, nil
+	}
+	message := "Хочу получить выписку трудовой книжки"
+	details := intake.Details{}
+	first := h.contextualIntakePlan(context.Background(), message, details, 2, settings.AIPolicy{}, intake.Plan{})
+	if first.Ready || len(first.Fields) != 1 {
+		t.Fatal(first)
+	}
+	intake.SetAnswer(&details, first.Fields[0], "Для банка")
+	second := h.contextualIntakePlan(context.Background(), message, details, 2, settings.AIPolicy{}, intake.Plan{})
+	if second.Ready || len(second.Fields) != 1 || first.Fields[0].Key == second.Fields[0].Key {
+		t.Fatal(second)
+	}
+	intake.SetAnswer(&details, second.Fields[0], "Электронный")
+	final := h.contextualIntakePlan(context.Background(), message, details, 2, settings.AIPolicy{}, intake.Plan{})
+	if !final.Ready || calls != 2 || final.Source != "limit" {
+		t.Fatal("budget not enforced", final, calls)
+	}
+}
+
+func TestAnsweredModelQuestionIsNotRepeated(t *testing.T) {
+	response := `{"ready":false,"fields":[{"label":"Для какой цели нужна выписка?","hint":""}]}`
+	h := &TicketsHandler{structuredGenerator: func(context.Context, string, string) (string, bool, error) { return response, true, nil }}
+	details := intake.Details{}
+	first := h.IntakePlan(context.Background(), "Нужна выписка", details)
+	intake.SetAnswer(&details, first.Fields[0], "Для банка")
+	second := h.IntakePlan(context.Background(), "Нужна выписка", details)
+	if !second.Ready || len(second.Fields) != 0 {
+		t.Fatal("repeated question accepted", second)
+	}
+}
+
+func TestCompleteLegacyFactsDoNotOverrideModelWithRemainingBudget(t *testing.T) {
+	calls := 0
 	h := &TicketsHandler{structuredGenerator: func(context.Context, string, string) (string, bool, error) {
-		t.Fatal("complete facts must not cause optional question generation")
-		return "", false, nil
+		calls++
+		return `{"ready":false,"fields":[{"label":"Какой результат вы ожидаете?","hint":""}]}`, true, nil
 	}}
-	details := intake.Details{Symptom: "Ошибка 809", Tried: "Ничего не пробовал"}
-	text := "Не могу подключиться к VPN"
-	plan := h.contextualIntakePlan(context.Background(), text, details, -1, settings.AIPolicy{}, intake.Evaluate(text, details))
-	if !plan.Ready || len(plan.Fields) != 0 {
-		t.Fatal(plan)
+	plan := h.contextualIntakePlan(context.Background(), "Вопрос о VPN", intake.Details{Service: "VPN", Symptom: "Ошибка 809", Tried: "Пока ничего"}, 5, settings.AIPolicy{}, intake.Plan{})
+	if calls != 1 || plan.Ready || len(plan.Fields) != 1 {
+		t.Fatal("core-fact readiness was forced", plan, calls)
 	}
 }
 
-func TestInformationQuestionsDoNotTriggerIncidentInterview(t *testing.T) {
-	for _, text := range []string{"Как подключить VPN?", "Где получить справку?", "Какие документы нужны для командировки?"} {
-		if !informationOnlyIntake(text) {
-			t.Fatal(text)
+func TestInvalidModelPlanIsRepairedByModel(t *testing.T) {
+	calls := 0
+	h := &TicketsHandler{}
+	h.structuredGenerator = func(_ context.Context, _, _ string) (string, bool, error) {
+		calls++
+		if calls == 1 {
+			return `{"ready":false,"fields":[1]}`, true, nil
 		}
+		return `{"ready":false,"fields":[{"label":"За какой период нужна выписка?","hint":""}]}`, true, nil
 	}
-	for _, text := range []string{"Как исправить ошибку 809?", "Как войти в портал, если доступ заблокирован?", "Что делать?", "Помогите"} {
-		if informationOnlyIntake(text) {
-			t.Fatal("incident skipped", text)
-		}
-	}
-}
-
-func TestRoutineServiceRequestDoesNotBecomeIncidentInterview(t *testing.T) {
-	h := &TicketsHandler{structuredGenerator: func(context.Context, string, string) (string, bool, error) {
-		return `{"ready":false,"fields":[{"key":"symptom","label":"Что происходит при получении документа?","hint":"Текст ошибки или наблюдаемое поведение"}]}`, true, nil
-	}}
-	for _, text := range []string{"Хочу получить выписку трудовой книжки", "Нужна справка с места работы", "Прошу копию приказа", "Нужно оформить отпуск", "Выписка из трудовой книжки"} {
-		plan := h.IntakePlan(context.Background(), text, intake.Details{})
-		if !plan.Ready || len(plan.Fields) != 0 {
-			t.Errorf("routine request became incident: %q %+v", text, plan)
-		}
-	}
-}
-
-func TestRoutineServiceRequestPreservesReportedFailures(t *testing.T) {
-	for _, text := range []string{"Не могу получить выписку: ошибка 500", "Хочу получить справку, но сайт не открывается", "Мне отказали в выдаче справки", "Документ не пришёл"} {
-		if routineServiceIntake(text) {
-			t.Errorf("failure hidden: %s", text)
-		}
+	plan := h.contextualIntakePlan(context.Background(), "Нужна выписка", intake.Details{}, 3, settings.AIPolicy{}, intake.Plan{})
+	if calls != 2 || plan.Source != "model" || len(plan.Fields) != 1 || plan.Fields[0].Label != "За какой период нужна выписка?" {
+		t.Fatalf("repair failed: calls=%d plan=%+v", calls, plan)
 	}
 }

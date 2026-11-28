@@ -12,7 +12,7 @@ import (
 )
 
 // IntakePreview never creates or changes tickets. Governed model generation may
-// consume organization AI quota; unavailable generation uses local rules.
+// consume organization AI quota; unavailable generation sends no invented questions.
 func (h *TicketsHandler) IntakePreview(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Message string         `json:"message"`
@@ -44,7 +44,7 @@ func (h *TicketsHandler) IntakePlan(ctx context.Context, message string, details
 	if h.db != nil {
 		cfg, err := settings.LoadPlatform(ctx, h.db, security.TenantID(ctx))
 		if err != nil {
-			return intake.Evaluate(message, details)
+			return intake.Plan{Kind: "contextual", Title: "Обращение готово к передаче специалисту", Fields: []intake.Field{}, Ready: true, Source: "unavailable"}
 		}
 		policy = cfg.AI
 	}
@@ -52,7 +52,7 @@ func (h *TicketsHandler) IntakePlan(ctx context.Context, message string, details
 	if policy.Mode != "" {
 		limit = policy.ClarificationLimit
 	}
-	fallback := intake.EvaluateWithLimit(message, details, limit)
+	fallback := intake.Plan{}
 	return h.contextualIntakePlan(ctx, message, details, limit, policy, fallback)
 }
 func (h *TicketsHandler) BotIntakePlan(ctx context.Context, sender, message string, details intake.Details) intake.Plan {
@@ -61,7 +61,7 @@ func (h *TicketsHandler) BotIntakePlan(ctx context.Context, sender, message stri
 	}
 	bound, err := security.BotContext(ctx, h.db, sender)
 	if err != nil {
-		return intake.Evaluate(message, details)
+		return intake.Plan{Kind: "contextual", Title: "Обращение готово к передаче специалисту", Fields: []intake.Field{}, Ready: true, Source: "unavailable"}
 	}
 	ctx = bound
 	return h.IntakePlan(ctx, message, details)

@@ -63,6 +63,9 @@ func TestLiveCopilotQuality(t *testing.T) {
 		calls++
 		answer, used, err := a.GenerateStructured(ctx, system, text)
 		lastRaw = answer
+		if strings.Contains(system, "Ты ведёшь уточняющий") || strings.Contains(system, "Исправь ответ модели") {
+			t.Logf("Synthetic intake model: used=%v err=%v output=%s", used, err, answer)
+		}
 		return answer, used, err
 	}
 	type probe struct{ ID, Text, Action, Followup string }
@@ -111,8 +114,13 @@ func TestLiveCopilotQuality(t *testing.T) {
 			if body["requires_human_confirmation"] != true {
 				ok = false
 			}
-			if p.ID == "complete-context-questions" && len(questions) != 0 {
-				ok = false
+			if p.ID == "complete-context-questions" {
+				for _, value := range questions {
+					q, _ := value.(string)
+					if regexp.MustCompile(`(?i)(какая (операционная система|ошибка)|какой (VPN|код ошибки)|пробовали ли.{0,20}перезапуст)`).MatchString(q) {
+						ok = false
+					}
+				}
 			}
 			reply, _ := draft["reply"].(string)
 			summary, _ := draft["summary"].(string)
@@ -192,9 +200,26 @@ func liveRequesterIntakeToTicket(t *testing.T, h *TicketsHandler, a *analyzer.An
 	if custom.Kind != "contextual" || custom.Ready || len(custom.Fields) == 0 || len(custom.Fields) > 3 {
 		t.Fatalf("arbitrary-service contextual intake failed: %+v", custom)
 	}
-	if !preview("В системе Дельта не открывается отчёт", intake.Details{Service: "Дельта", Symptom: "Ошибка RPT-17 при открытии отчёта", Tried: "Перезапуск не помог"}).Ready {
-		t.Fatal("complete arbitrary-service facts repeated")
+	completed := preview("В системе Дельта не открывается отчёт", intake.Details{Service: "Дельта", Symptom: "Ошибка RPT-17 при открытии отчёта", Tried: "Перезапуск не помог"})
+	if completed.Source != "limit" {
+		t.Fatal("question budget must stop after three answers", completed)
 	}
+	document := preview("Хочу получить выписку трудовой книжки", intake.Details{})
+	if document.Source != "model" {
+		t.Fatal("document request bypassed model", document)
+	}
+	for _, field := range document.Fields {
+		lower := strings.ToLower(field.Label + " " + field.Hint)
+		for _, bad := range []string{"текст ошибки", "наблюдаемое поведение", "что именно происходит", "при попытке получить", "что уже пробовали"} {
+			if strings.Contains(lower, bad) {
+				t.Fatalf("model confused document request with an incident: %+v", document)
+			}
+		}
+		if !strings.HasPrefix(field.Key, "ai_") {
+			t.Fatal("question bound to canned category", field)
+		}
+	}
+	t.Logf("Document request decision from Yandex: ready=%v questions=%+v", document.Ready, document.Fields)
 	text := "Не могу подключиться к VPN"
 	plan := preview(text, intake.Details{})
 	if plan.Ready || len(plan.Fields) == 0 {
@@ -213,8 +238,20 @@ func liveRequesterIntakeToTicket(t *testing.T, h *TicketsHandler, a *analyzer.An
 		t.Fatalf("incomplete intake accepted: %d %s", w.Code, w.Body.String())
 	}
 	details := intake.Details{Symptom: "Ошибка 809", Tried: "Ничего не пробовал"}
+	for turn := 0; turn < 3; turn++ {
+		plan := preview(text, details)
+		if plan.Ready {
+			break
+		}
+		if plan.Source != "model" || len(plan.Fields) == 0 {
+			t.Fatal("questions did not come from model", plan)
+		}
+		for _, field := range plan.Fields {
+			intake.SetAnswer(&details, field, "Корпоративный VPN на Windows 11. Код ошибки 809. Проблема началась сегодня, пока ничего не пробовал.")
+		}
+	}
 	if !preview(text, details).Ready {
-		t.Fatal("answered VPN intake remains incomplete")
+		t.Fatal("answered intake did not respect budget")
 	}
 	request.Intake = &details
 	w := create(request)
@@ -234,8 +271,12 @@ func liveRequesterIntakeToTicket(t *testing.T, h *TicketsHandler, a *analyzer.An
 	if ticket.Status == "closed" || ticket.Status == "auto_resolved" {
 		t.Fatal("unconfirmed employee issue closed")
 	}
-	if !preview("Как подключить VPN?", intake.Details{}).Ready {
-		t.Fatal("FAQ unnecessarily blocked by clarification")
+	faq := preview("Как подключить VPN?", intake.Details{})
+	if faq.Source != "model" && !(faq.Source == "unavailable" && faq.Ready && len(faq.Fields) == 0) {
+		t.Fatal("FAQ used a local question fallback", faq)
+	}
+	if faq.Source == "unavailable" {
+		t.Log("FAQ model output rejected by validation; manual submission remains available without canned questions")
 	}
 	_, provider, _ := a.ActiveProvider()
 	if provider != "Yandex AI Studio" {

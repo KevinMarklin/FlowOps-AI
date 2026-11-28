@@ -142,8 +142,8 @@ func TestCopilotCurrentMessageSourcesAndDraftQuality(t *testing.T) {
 	if err = json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if w.Code != 200 || len(body.Draft.Questions) != 0 {
-		t.Errorf("complete grounded escalation still overquestions: %d %s", w.Code, w.Body.String())
+	if w.Code != 200 || len(body.Draft.Questions) != 2 {
+		t.Errorf("backend overrode model clarification decision: %d %s", w.Code, w.Body.String())
 	}
 
 	if _, err = db.Exec(ctx, `UPDATE tickets SET raw_text='Не подключается VPN, ошибка 809.' WHERE id=$1`, id); err != nil {

@@ -812,7 +812,17 @@
     const label = $('#ticket-form .primary-button span'); if (label) label.textContent = 'Продолжить';
   }
   function collectIntake() {
-    $$('#intake-fields input').forEach(input => { intakeDetails[input.dataset.intakeKey] = input.value.trim(); });
+    $$('#intake-fields input').forEach(input => {
+      const key = input.dataset.intakeKey;
+      const answer = input.value.trim();
+      if (key.startsWith('ai_')) {
+        const answers = (intakeDetails.answers || []).filter(item => item.key !== key);
+        if (answer) answers.push({ key, question: input.dataset.intakeQuestion, answer });
+        intakeDetails.answers = answers;
+      } else {
+        intakeDetails[key] = answer;
+      }
+    });
   }
   async function previewIntake(message) {
     if (message !== intakeMessage) { resetIntake(); intakeMessage = message; }
@@ -828,9 +838,9 @@
     plan.fields.forEach(field => {
       if (keys.has(field.key)) return;
       const label = document.createElement('label'); label.htmlFor = `intake-${field.key}`; label.textContent = field.label;
-      const input = document.createElement('input'); input.id = label.htmlFor; input.dataset.intakeKey = field.key;
+      const input = document.createElement('input'); input.id = label.htmlFor; input.dataset.intakeKey = field.key; input.dataset.intakeQuestion = field.label;
       input.maxLength = 300; input.autocomplete = 'off';
-      input.placeholder = { location: 'Например: корпус А, аудитория 313', service: 'Название сервиса', symptom: 'Опишите, что видите', impact: 'Как это мешает работе?', tried: 'Что уже пробовали?' }[field.key] || '';
+      input.placeholder = 'Ваш ответ';
       input.addEventListener('input', () => { intakeDetails.skip = false; });
       const hint = document.createElement('p'); hint.id = `${input.id}-hint`; hint.className = 'field-help'; hint.textContent = field.hint;
       input.setAttribute('aria-describedby',hint.id);

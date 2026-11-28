@@ -1,4 +1,5 @@
-// Package intake collects a small, bounded service context without a model call.
+// Package intake validates and preserves clarification context.
+// Evaluate is a legacy reference planner; production questions come from the model.
 // Every value remains untrusted requester data, never a routing instruction.
 package intake
 
@@ -11,13 +12,20 @@ import (
 	"flowops-ai/internal/security"
 )
 
+type Answer struct {
+	Key      string `json:"key"`
+	Question string `json:"question"`
+	Answer   string `json:"answer"`
+}
+
 type Details struct {
-	Location string `json:"location,omitempty"`
-	Service  string `json:"service,omitempty"`
-	Symptom  string `json:"symptom,omitempty"`
-	Impact   string `json:"impact,omitempty"`
-	Tried    string `json:"tried,omitempty"`
-	Skip     bool   `json:"skip,omitempty"`
+	Answers  []Answer `json:"answers,omitempty"`
+	Location string   `json:"location,omitempty"`
+	Service  string   `json:"service,omitempty"`
+	Symptom  string   `json:"symptom,omitempty"`
+	Impact   string   `json:"impact,omitempty"`
+	Tried    string   `json:"tried,omitempty"`
+	Skip     bool     `json:"skip,omitempty"`
 }
 type Field struct {
 	Key   string `json:"key"`
@@ -25,6 +33,7 @@ type Field struct {
 	Hint  string `json:"hint"`
 }
 type Plan struct {
+	Source string  `json:"source,omitempty"`
 	Kind   string  `json:"kind"`
 	Title  string  `json:"title"`
 	Fields []Field `json:"fields"`
@@ -40,6 +49,11 @@ var fields = map[string]Field{
 }
 
 func Value(d Details, key string) string {
+	for _, answer := range d.Answers {
+		if answer.Key == key {
+			return answer.Answer
+		}
+	}
 	switch key {
 	case "location":
 		return d.Location
@@ -69,9 +83,41 @@ func Set(d *Details, key, value string) {
 		d.Tried = value
 	}
 }
+
+// SetAnswer preserves the model's actual question together with its answer.
+func SetAnswer(d *Details, field Field, value string) {
+	if !strings.HasPrefix(field.Key, "ai_") {
+		Set(d, field.Key, value)
+		return
+	}
+	value = strings.TrimSpace(value)
+	for i := range d.Answers {
+		if d.Answers[i].Key == field.Key {
+			d.Answers[i].Answer = value
+			return
+		}
+	}
+	d.Answers = append(d.Answers, Answer{Key: field.Key, Question: field.Label, Answer: value})
+}
+
+var dynamicQuestionKey = regexp.MustCompile(`^ai_[a-f0-9]{16}$`)
+
 func Validate(message string, d Details) error {
 	if strings.TrimSpace(message) == "" || len(message) > security.MaxTicketBytes {
 		return fmt.Errorf("Опишите проблему в пределах допустимого объёма.")
+	}
+	if len(d.Answers) > 20 {
+		return fmt.Errorf("Допустимо не более 20 ответов на уточнения.")
+	}
+	seen := map[string]bool{}
+	for _, answer := range d.Answers {
+		if !dynamicQuestionKey.MatchString(answer.Key) || seen[answer.Key] || strings.TrimSpace(answer.Question) == "" || utf8.RuneCountInString(answer.Question) > 160 || utf8.RuneCountInString(answer.Answer) > 300 || !utf8.ValidString(answer.Question+answer.Answer) || strings.ContainsAny(answer.Question+answer.Answer, "\r\n\x00") {
+			return fmt.Errorf("Некорректный ответ на уточняющий вопрос.")
+		}
+		seen[answer.Key] = true
+		if security.CheckPromptInput(answer.Question+" "+answer.Answer, 1800) != "" {
+			return fmt.Errorf("Ответ требует ручной проверки. Отправьте обращение без уточнений.")
+		}
 	}
 	for _, k := range []string{"location", "service", "symptom", "impact", "tried"} {
 		v := Value(d, k)
@@ -212,6 +258,11 @@ func Compose(message string, d Details) string {
 	for _, k := range []string{"location", "service", "symptom", "impact", "tried"} {
 		if v := strings.TrimSpace(Value(d, k)); v != "" {
 			lines = append(lines, fields[k].Label+" "+v)
+		}
+	}
+	for _, answer := range d.Answers {
+		if strings.TrimSpace(answer.Answer) != "" {
+			lines = append(lines, answer.Question+" "+answer.Answer)
 		}
 	}
 	if len(lines) > 0 {
