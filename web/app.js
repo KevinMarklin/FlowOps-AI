@@ -765,7 +765,7 @@
   function renderAnalysis(ticket) {
     const result = $('#analysis-result');
     if (!result) return;
-    window.FlowOpsSupportUI?.open(ticket.id);
+    if (!$('#ticket-detail.active')) window.FlowOpsSupportUI?.open(ticket.id);
     const operatorReply = String(ticket.operator_reply || '').trim();
     const complete = ['auto_resolved', 'closed', 'resolved'].includes(ticket.status);
     const waiting = ticket.rag_answer && !operatorReply && !complete && ticket.status !== 'assigned_to_operator';

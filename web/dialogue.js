@@ -51,6 +51,9 @@
 
   function open(id,operator=false) {
     if (!api()?.identity()) return;
+    const detail=document.querySelector('#ticket-detail.active');
+    if(detail && !operator && ['admin','operator'].includes(api()?.role())) return;
+    if(detail)for(const other of views.values()){if(other.operator!==operator)other.root.hidden=true;}
     const root=mount(operator), view=views.get(root.id); id=Number(id);
     if(view.id!==id){
       if(view.id)view.drafts.set(view.id,root.querySelector('[data-dialogue-form] textarea').value);
@@ -65,7 +68,6 @@
       root.querySelector('[data-dialogue-older]').hidden=true;
       error(view,'');
     }
-    const detail=document.querySelector('#ticket-detail.active');
     if(detail)detail.querySelector('#ticket-detail-content').prepend(root);
     else if(operator)document.querySelector('#ticket-list').before(root);
     else document.querySelector('#analysis-result').after(root);
