@@ -504,8 +504,10 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,$14,$15,COALESCE(
 func (h *TicketsHandler) ingestResult(ctx context.Context, ticket models.Ticket) channels.IngestResult {
 	builderConfig := settings.LoadOrDefault(ctx, h.builderConfig)
 	replyDepartment := ticket.Department
-	if label := departmentLabel(replyDepartment); label != "" {
-		replyDepartment = label
+	if replyDepartment != "" && !strings.EqualFold(replyDepartment, "Unassigned") && !strings.EqualFold(replyDepartment, "General") {
+		if label := builderDepartmentLabel(replyDepartment, builderConfig); label != "" {
+			replyDepartment = label
+		}
 	}
 	replyText := channels.BuilderEscalationReplyText(ticket.ID, replyDepartment, builderConfig.HandoffTemplate)
 	autoReplied := ticket.RAGAnswer != nil
@@ -533,11 +535,39 @@ func initialTicketStatus(analysis analyzer.Result) string {
 func validChannel(value string) bool {
 	return hasValue(value, "web", "email", "bot", "api", "widget", "telegram", "max")
 }
+func builderDepartmentLabel(code string, config settings.BuilderConfig) string {
+	trimmed := strings.TrimSpace(code)
+	if trimmed == "" {
+		return ""
+	}
+	for _, dept := range config.Departments {
+		if strings.EqualFold(strings.TrimSpace(dept.Name), trimmed) {
+			desc := strings.TrimSpace(dept.Description)
+			if head, _, hasSemi := strings.Cut(desc, ";"); hasSemi {
+				desc = strings.TrimSpace(head)
+			}
+			if desc != "" && len([]rune(desc)) <= 80 {
+				return desc
+			}
+		}
+	}
+	return departmentLabel(trimmed)
+}
+
 func departmentLabel(value string) string {
 	if value == "Billing" {
 		return "Финансы и биллинг"
 	}
-	if label, ok := map[string]string{"IT": "IT", "HR": "HR", "Accounting": "Бухгалтерию", "Facilities": "АХО и офис", "General": "Общий отдел"}[value]; ok {
+	if label, ok := map[string]string{
+		"IT":         "ИТ-поддержка",
+		"HR":         "Кадровые вопросы",
+		"Accounting": "Бухгалтерия",
+		"Facilities": "АХО и офис",
+		"Academic":   "Учебный офис",
+		"Records":    "Документооборот",
+		"Approvals":  "Согласования",
+		"General":    "Общий отдел",
+	}[value]; ok {
 		return label
 	}
 	return value

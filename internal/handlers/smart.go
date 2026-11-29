@@ -90,15 +90,28 @@ func (h *SmartHandler) SmartImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	masked := security.MaskPII(input.RawText)
-	articles := fallbackArticles(masked.MaskedText, input.DefaultDepartment)
+	var allowedDepts []settings.Department
+	if h.builderConfig != nil {
+		allowedDepts = settings.LoadOrDefault(r.Context(), h.builderConfig).Departments
+	}
+	defaultDept := resolveDepartmentCode(input.DefaultDepartment, allowedDepts, strings.TrimSpace(input.DefaultDepartment))
+	if defaultDept == "" || !validDepartment(defaultDept) {
+		defaultDept = "General"
+	}
+	articles := fallbackArticles(masked.MaskedText, defaultDept)
 	usedLLM := false
+	var rawAnswer string
 	if analyzer.ExternalModelInputAllowed(input.RawText) {
-		articles, usedLLM, err = h.generateArticles(r.Context(), masked.MaskedText, input.DefaultDepartment)
+		articles, usedLLM, rawAnswer, err = h.generateArticlesWithRaw(r.Context(), masked.MaskedText, defaultDept)
 	}
 	source := "yandex"
 	if err != nil && usedLLM {
-		h.logWarn("smart import LLM response failed, falling back to local split", "error", security.SafeLogError(err))
-		articles = fallbackArticles(masked.MaskedText, input.DefaultDepartment)
+		h.logWarn("smart import LLM response failed, falling back to local split",
+			"error", security.SafeLogError(err),
+			"preview_len", len(rawAnswer),
+			"preview", safeLogPreview(rawAnswer, 240),
+		)
+		articles = fallbackArticles(masked.MaskedText, defaultDept)
 		source = "fallback"
 	}
 	if !usedLLM {
@@ -109,7 +122,7 @@ func (h *SmartHandler) SmartImport(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(articles) < 1 || len(articles) > 10 {
 		h.logWarn("smart import returned unexpected article count, falling back to local split", "count", len(articles))
-		articles = fallbackArticles(masked.MaskedText, input.DefaultDepartment)
+		articles = fallbackArticles(masked.MaskedText, defaultDept)
 		source = "fallback"
 	}
 	if len(articles) == 0 {
@@ -118,27 +131,28 @@ func (h *SmartHandler) SmartImport(w http.ResponseWriter, r *http.Request) {
 	}
 	created := make([]knowledgeDocument, 0, len(articles))
 	for _, article := range articles {
-		article.Title = strings.TrimSpace(article.Title)
-		article.Department = strings.TrimSpace(article.Department)
-		article.Content = strings.TrimSpace(article.Content)
-		for i := range article.Keywords {
-			article.Keywords[i] = strings.TrimSpace(article.Keywords[i])
+		article.Title = sanitizeKnowledgeTitle(article.Title)
+		article.Content = formatDraftMarkdownNewlines(strings.TrimSpace(article.Content))
+		if article.Title == "" && article.Content != "" {
+			article.Title = sanitizeKnowledgeTitle(firstSentence(article.Content, 96))
 		}
-		if article.Department == "" {
-			article.Department = input.DefaultDepartment
+		article.Department = resolveDepartmentCode(article.Department, allowedDepts, defaultDept)
+		if article.Department == "" || !validDepartment(article.Department) {
+			article.Department = defaultDept
 		}
-		if len(article.Keywords) == 0 {
-			article.Keywords = extractKeywords(article.Title + " " + article.Content)
-		}
+		article.Keywords = sanitizeKnowledgeKeywords(article.Keywords, article.Title+" "+article.Content)
 		if h.draftStore != nil {
 			doc, err := h.draftStore(r.Context(), article, masked.MaskedText)
 			if err == nil {
 				created = append(created, doc)
+			} else {
+				h.logWarn("smart import draft store rejected article", "error", security.SafeLogError(err), "department", article.Department)
 			}
 			continue
 		}
 		doc, addErr := base.Add(article.Department, article.Title, article.Keywords, article.Content)
 		if addErr != nil {
+			h.logWarn("smart import base add rejected article", "error", security.SafeLogError(addErr), "department", article.Department)
 			continue
 		}
 		created = append(created, knowledgeDocument{Filename: doc.Filename, Department: doc.Department, Title: doc.Title, Keywords: doc.Keywords, Content: doc.Content, Kind: doc.Kind, IncidentState: doc.IncidentState, ExpiresAt: doc.ExpiresAt})
@@ -150,63 +164,81 @@ func (h *SmartHandler) SmartImport(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"articles": created, "count": len(created), "source": source, "pii_masked_count": masked.MaskedCount, "pii_masked_types": masked.MaskedTypes})
 }
 
-type rawImportedArticle struct {
-	Title           string   `json:"title"`
-	Department      string   `json:"department"`
-	Keywords        []string `json:"keywords"`
-	ContentMarkdown string   `json:"content_markdown"`
-	Content         string   `json:"content"`
-}
-
-func (r rawImportedArticle) toImported() importedArticle {
-	content := strings.TrimSpace(r.ContentMarkdown)
+func parseArticleObject(raw json.RawMessage) (importedArticle, bool) {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil || len(obj) == 0 {
+		return importedArticle{}, false
+	}
+	fields := lowercaseJSONMap(obj)
+	var title, dept, content string
+	if v, ok := firstJSONField(fields, "title", "heading", "name", "question", "topic", "заголовок", "название"); ok {
+		title = decodeFlexibleString(v)
+	}
+	if v, ok := firstJSONField(fields, "department", "department_code", "dept", "отдел", "подразделение"); ok {
+		dept = decodeFlexibleString(v)
+	}
+	if v, ok := firstJSONField(fields, "content_markdown", "content", "body", "text", "markdown", "answer", "instructions", "description", "содержание", "текст"); ok {
+		content = decodeFlexibleString(v)
+	}
 	if content == "" {
-		content = strings.TrimSpace(r.Content)
+		if v, ok := firstJSONField(fields, "steps", "шаги"); ok {
+			steps := decodeFlexibleStringList(v)
+			if len(steps) > 0 {
+				var b strings.Builder
+				for i, st := range steps {
+					if i > 0 {
+						b.WriteByte('\n')
+					}
+					b.WriteString(fmt.Sprintf("%d. %s", i+1, st))
+				}
+				content = b.String()
+			}
+		}
+	}
+	var keywords []string
+	if v, ok := firstJSONField(fields, "keywords", "tags", "key_words", "ключевые_слова", "теги"); ok {
+		keywords = decodeFlexibleKeywords(v)
+	}
+	content = strings.TrimSpace(content)
+	title = strings.TrimSpace(title)
+	if title == "" && content != "" {
+		lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
+		if m := markdownHeadingLine.FindStringSubmatch(strings.TrimSpace(lines[0])); len(m) > 1 {
+			title = strings.TrimSpace(m[1])
+		} else {
+			title = firstSentence(content, 96)
+		}
+	}
+	if title == "" || content == "" {
+		return importedArticle{}, false
 	}
 	return importedArticle{
-		Title:      strings.TrimSpace(r.Title),
-		Department: strings.TrimSpace(r.Department),
-		Keywords:   r.Keywords,
+		Title:      title,
+		Department: strings.TrimSpace(dept),
+		Keywords:   keywords,
 		Content:    content,
-	}
+	}, true
 }
 
-func extractJSONObjectOrArray(raw string) string {
-	s := strings.TrimSpace(raw)
-	if strings.HasPrefix(s, "```") {
-		rest := strings.TrimPrefix(s, "```")
-		if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
-			lang := strings.TrimSpace(rest[:nl])
-			if lang == "" || strings.EqualFold(lang, "json") {
-				rest = rest[nl+1:]
-				if end := strings.LastIndex(rest, "```"); end >= 0 {
-					s = strings.TrimSpace(rest[:end])
-				}
-			}
-		} else {
-			s = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(s, "```json"), "```"))
-			s = strings.TrimSpace(strings.TrimPrefix(s, "```"))
-		}
+func parseArticleListOrSingle(raw json.RawMessage) []importedArticle {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return nil
 	}
-	if json.Valid([]byte(s)) && (strings.HasPrefix(s, "{") || strings.HasPrefix(s, "[")) {
-		return s
-	}
-	objStart, arrStart := strings.IndexByte(s, '{'), strings.IndexByte(s, '[')
-	if arrStart >= 0 && (objStart < 0 || arrStart < objStart) {
-		if end := strings.LastIndexByte(s, ']'); end > arrStart {
-			if candidate := strings.TrimSpace(s[arrStart : end+1]); json.Valid([]byte(candidate)) {
-				return candidate
+	var list []json.RawMessage
+	if err := json.Unmarshal(raw, &list); err == nil {
+		out := make([]importedArticle, 0, len(list))
+		for _, item := range list {
+			if art, ok := parseArticleObject(item); ok {
+				out = append(out, art)
 			}
 		}
+		return out
 	}
-	if objStart >= 0 {
-		if end := strings.LastIndexByte(s, '}'); end > objStart {
-			if candidate := strings.TrimSpace(s[objStart : end+1]); json.Valid([]byte(candidate)) {
-				return candidate
-			}
-		}
+	if art, ok := parseArticleObject(raw); ok {
+		return []importedArticle{art}
 	}
-	return s
+	return nil
 }
 
 func parseImportedArticles(rawAnswer string) ([]importedArticle, error) {
@@ -214,51 +246,61 @@ func parseImportedArticles(rawAnswer string) ([]importedArticle, error) {
 	if cleaned == "" {
 		return nil, fmt.Errorf("empty structured article response")
 	}
-	var envelope struct {
-		Articles []rawImportedArticle `json:"articles"`
-	}
-	if err := json.Unmarshal([]byte(cleaned), &envelope); err == nil && len(envelope.Articles) > 0 {
-		out := make([]importedArticle, 0, len(envelope.Articles))
-		for _, item := range envelope.Articles {
-			conv := item.toImported()
-			if conv.Title != "" && conv.Content != "" {
-				out = append(out, conv)
-			}
+	rawBytes := []byte(cleaned)
+	// 1. Direct JSON array of article objects.
+	if strings.HasPrefix(cleaned, "[") {
+		var list []json.RawMessage
+		if err := json.Unmarshal(rawBytes, &list); err != nil {
+			return nil, fmt.Errorf("invalid structured article response: array decode: %w", err)
 		}
-		if len(out) > 0 {
-			return out, nil
-		}
-	}
-	var list []rawImportedArticle
-	if err := json.Unmarshal([]byte(cleaned), &list); err == nil && len(list) > 0 {
 		out := make([]importedArticle, 0, len(list))
 		for _, item := range list {
-			conv := item.toImported()
-			if conv.Title != "" && conv.Content != "" {
-				out = append(out, conv)
+			if art, ok := parseArticleObject(item); ok {
+				out = append(out, art)
 			}
 		}
 		if len(out) > 0 {
 			return out, nil
 		}
+		return nil, fmt.Errorf("invalid structured article response: array had no valid articles")
 	}
-	var single rawImportedArticle
-	if err := json.Unmarshal([]byte(cleaned), &single); err == nil {
-		conv := single.toImported()
-		if conv.Title != "" && conv.Content != "" {
-			return []importedArticle{conv}, nil
+	// 2. JSON object: direct single article OR wrapper object (articles/items/data/article/...).
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(rawBytes, &top); err != nil {
+		return nil, fmt.Errorf("invalid structured article response: object decode: %w", err)
+	}
+	fields := lowercaseJSONMap(top)
+	for _, wrapperKey := range []string{"articles", "items", "data", "documents", "knowledge", "results", "result", "article", "document", "статьи", "инструкции"} {
+		if v, ok := fields[wrapperKey]; ok {
+			if out := parseArticleListOrSingle(v); len(out) > 0 {
+				return out, nil
+			}
 		}
 	}
-	return nil, fmt.Errorf("invalid structured article response")
+	if art, ok := parseArticleObject(rawBytes); ok {
+		return []importedArticle{art}, nil
+	}
+	// Fallback: inspect any remaining nested array/object key the model may have used.
+	for _, v := range fields {
+		if out := parseArticleListOrSingle(v); len(out) > 0 {
+			return out, nil
+		}
+	}
+	return nil, fmt.Errorf("invalid structured article response: no article fields found")
 }
 
 func (h *SmartHandler) generateArticles(ctx context.Context, text, department string) ([]importedArticle, bool, error) {
+	articles, attempted, _, err := h.generateArticlesWithRaw(ctx, text, department)
+	return articles, attempted, err
+}
+
+func (h *SmartHandler) generateArticlesWithRaw(ctx context.Context, text, department string) ([]importedArticle, bool, string, error) {
 	systemPrompt := smartImportPrompt
 	if h.builderConfig != nil {
 		cfg := settings.LoadOrDefault(ctx, h.builderConfig)
 		if len(cfg.Departments) > 0 {
 			var depts strings.Builder
-			depts.WriteString(" Допустимые коды отделов организации: ")
+			depts.WriteString(" Допустимые коды отделов организации (используй именно латинский код в поле department): ")
 			for i, d := range cfg.Departments {
 				if i > 0 {
 					depts.WriteString("; ")
@@ -275,16 +317,16 @@ func (h *SmartHandler) generateArticles(ctx context.Context, text, department st
 	prompt := fmt.Sprintf("Отдел по умолчанию: %s\n\nМатериал:\n%s", department, text)
 	answer, attempted, err := h.generator(ctx, systemPrompt, prompt)
 	if err != nil || !attempted {
-		return nil, attempted, err
+		return nil, attempted, answer, err
 	}
 	articles, parseErr := parseImportedArticles(answer)
 	if parseErr != nil || len(articles) < 1 || len(articles) > 10 {
 		if parseErr == nil {
 			parseErr = fmt.Errorf("unexpected article count: %d", len(articles))
 		}
-		return nil, true, parseErr
+		return nil, true, answer, parseErr
 	}
-	return articles, true, nil
+	return articles, true, answer, nil
 }
 
 var markdownHeadingLine = regexp.MustCompile(`^#{1,6}\s+(.+?)\s*#*$`)

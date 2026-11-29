@@ -131,28 +131,97 @@ func (a *Analyzer) callYandexStructured(ctx context.Context, systemPrompt, safeU
 
 func stripJSONCodeFence(content string) string {
 	content = strings.TrimSpace(content)
-	if strings.HasPrefix(content, "```") {
-		rest := strings.TrimPrefix(content, "```")
+	if start := strings.Index(content, "```"); start >= 0 {
+		rest := content[start+3:]
 		if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
 			lang := strings.TrimSpace(rest[:nl])
 			if lang == "" || strings.EqualFold(lang, "json") {
 				rest = rest[nl+1:]
-				if end := strings.LastIndex(rest, "```"); end >= 0 {
+				if end := strings.Index(rest, "```"); end >= 0 {
 					content = strings.TrimSpace(rest[:end])
 				}
 			}
+		} else if end := strings.LastIndex(rest, "```"); end > 0 {
+			inner := strings.TrimSpace(rest[:end])
+			inner = strings.TrimSpace(strings.TrimPrefix(inner, "json"))
+			content = inner
 		}
 	}
-	if json.Valid([]byte(content)) && strings.HasPrefix(content, "{") {
-		return content
+	sanitized := sanitizeJSONStringControls(content)
+	if json.Valid([]byte(sanitized)) && strings.HasPrefix(sanitized, "{") {
+		return sanitized
 	}
 	if start := strings.IndexByte(content, '{'); start >= 0 {
 		if end := strings.LastIndexByte(content, '}'); end > start {
-			candidate := strings.TrimSpace(content[start : end+1])
+			candidate := sanitizeJSONStringControls(strings.TrimSpace(content[start : end+1]))
 			if json.Valid([]byte(candidate)) {
 				return candidate
 			}
 		}
 	}
-	return content
+	return sanitized
+}
+
+// sanitizeJSONStringControls escapes raw control bytes (\n, \r, \t, <0x20)
+// emitted inside double-quoted JSON strings and strips trailing commas before
+// '}' or ']' so valid model payloads with multiline markdown still parse.
+func sanitizeJSONStringControls(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return raw
+	}
+	var out strings.Builder
+	out.Grow(len(raw) + 16)
+	inString := false
+	escaped := false
+	for i := 0; i < len(raw); i++ {
+		b := raw[i]
+		if inString {
+			if escaped {
+				out.WriteByte(b)
+				escaped = false
+				continue
+			}
+			switch b {
+			case '\\':
+				out.WriteByte(b)
+				escaped = true
+			case '"':
+				out.WriteByte(b)
+				inString = false
+			case '\r':
+				if i+1 < len(raw) && raw[i+1] == '\n' {
+					continue
+				}
+				out.WriteString(`\r`)
+			case '\n':
+				out.WriteString(`\n`)
+			case '\t':
+				out.WriteString(`\t`)
+			default:
+				if b < 0x20 {
+					out.WriteString(fmt.Sprintf(`\u%04x`, b))
+				} else {
+					out.WriteByte(b)
+				}
+			}
+			continue
+		}
+		if b == '"' {
+			inString = true
+			out.WriteByte(b)
+			continue
+		}
+		if b == ',' {
+			j := i + 1
+			for j < len(raw) && (raw[j] == ' ' || raw[j] == '\t' || raw[j] == '\r' || raw[j] == '\n') {
+				j++
+			}
+			if j < len(raw) && (raw[j] == '}' || raw[j] == ']') {
+				continue
+			}
+		}
+		out.WriteByte(b)
+	}
+	return out.String()
 }

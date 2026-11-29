@@ -566,3 +566,343 @@ func TestQA23TicketAssetFieldsAndAnalystOrgConfigRedaction(t *testing.T) {
 		t.Fatalf("analyst received unredacted admin escalations or AI settings: %+v", got)
 	}
 }
+
+func TestRound2CopilotWorkflowNoMatchFlexibleTypesAndProseSalvage(t *testing.T) {
+	db := replyTestDB(t)
+	ctx := context.Background()
+	tenant := "r2-copilot-wf"
+	if _, err := db.Exec(ctx, `INSERT INTO workspaces(tenant_id,name,token_prefix,token_hash) VALUES($1,'Финансовый университет (Пилот)','x','r2-cop-hash')`, tenant); err != nil {
+		t.Fatal(err)
+	}
+	// Ticket #26 style: projector + Wi-Fi outage while only wf_business_trip is configured.
+	var ticketID int
+	if err := db.QueryRow(ctx, `INSERT INTO tickets(tenant_id,user_email,channel,raw_text,department,priority,status) VALUES($1,'lecturer@fa.demo','web','Не включается проектор и пропадает Wi-Fi в ауд. 405 перед лекцией','IT','high','assigned_to_operator') RETURNING id`, tenant).Scan(&ticketID); err != nil {
+		t.Fatal(err)
+	}
+	var solvedID int
+	if err := db.QueryRow(ctx, `INSERT INTO tickets(tenant_id,user_email,channel,raw_text,department,priority,status,operator_reply) VALUES($1,'other@fa.demo','web','Не включается проектор в ауд. 405','IT','high','closed','Переключили кабель HDMI.') RETURNING id`, tenant).Scan(&solvedID); err != nil {
+		t.Fatal(err)
+	}
+	wfDef := workflows.Definition{
+		ID:             "wf_business_trip",
+		Name:           "Согласование служебной командировки",
+		Active:         true,
+		TimeoutMinutes: 1440,
+		Nodes:          []workflows.Node{{ID: "start", Kind: "start", Title: "Старт"}, {ID: "end", Kind: "end", Title: "Финиш", After: []string{"start"}}},
+	}
+	wfRaw, _ := json.Marshal(wfDef)
+	if _, err := db.Exec(ctx, `INSERT INTO workflow_definitions(tenant_id,id,name,active,definition) VALUES($1,$2,$3,TRUE,$4::jsonb)`, tenant, wfDef.ID, wfDef.Name, string(wfRaw)); err != nil {
+		t.Fatal(err)
+	}
+
+	base, _ := knowledge.Load(t.TempDir())
+	h := NewTicketsHandler(db, slog.New(slog.NewTextHandler(io.Discard, nil)), analyzer.New(base))
+	h.builderConfig = func(context.Context) (settings.BuilderConfig, error) {
+		return settings.BuilderConfig{
+			Departments: []settings.Department{
+				{Name: "IT", Description: "Дирекция цифровых технологий"},
+				{Name: "HR", Description: "Управление кадрового обеспечения"},
+			},
+		}, nil
+	}
+	opCtx := security.WithPrincipal(ctx, security.Principal{ID: "op-r2", TenantID: tenant, Role: "operator"})
+	call := func(action string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "/api/tickets/"+strconv.Itoa(ticketID)+"/copilot", strings.NewReader(`{"action":"`+action+`"}`)).WithContext(opCtx)
+		r.SetPathValue("id", strconv.Itoa(ticketID))
+		w := httptest.NewRecorder()
+		h.Copilot(w, r)
+		return w
+	}
+
+	cases := []struct {
+		name           string
+		action         string
+		llmOutput      string
+		wantCode       int
+		wantWorkflowID string
+		wantReview     bool
+		wantSummarySub string
+	}{
+		{
+			name:           "no_matching_workflow_empty_summary_uses_reason",
+			action:         "workflow",
+			llmOutput:      `{"recommended_workflow":"","workflow_reason":"Для неисправности проектора и Wi-Fi нет подходящего бизнес-процесса; единственный активный процесс касается командировок.","department":"Дирекция цифровых технологий","source_ids":["none"],}`,
+			wantCode:       200,
+			wantWorkflowID: "",
+			wantSummarySub: "нет подходящего бизнес-процесса",
+		},
+		{
+			name:           "no_matching_workflow_bool_false_and_empty_summary",
+			action:         "workflow",
+			llmOutput:      `{"workflow_id":false,"summary":"","reply":"","questions":false,"department":null,"source_ids":null}`,
+			wantCode:       200,
+			wantWorkflowID: "",
+			wantSummarySub: "не найден",
+		},
+		{
+			name:           "unknown_workflow_id_graceful_200",
+			action:         "workflow",
+			llmOutput:      `{"workflow_id":"wf_av_repair","summary":"Предложен процесс ремонта аудиторной техники","department":"IT","source_ids":[]}`,
+			wantCode:       200,
+			wantWorkflowID: "",
+			wantReview:     true,
+			wantSummarySub: "ремонта аудиторной техники",
+		},
+		{
+			name:           "non_string_int_source_ids_and_wrapped_raw_newline_json",
+			action:         "workflow",
+			llmOutput:      "Результат анализа:\n```json\n{\"summary\":\"Подходящего процесса нет.\nТребуется выезд инженера ДЦТ.\",\"workflow_id\":\"none\",\"department\":\"ДЦТ (IT)\",\"source_ids\":[" + strconv.Itoa(solvedID) + "],}\n```",
+			wantCode:       200,
+			wantWorkflowID: "",
+			wantSummarySub: "выезд инженера",
+		},
+		{
+			name:           "plain_russian_prose_salvage_no_502",
+			action:         "workflow",
+			llmOutput:      "Для обращения о неисправности проектора в ауд. 405 среди активных процессов нет подходящего шаблона. Рекомендуется ручная обработка в ДЦТ.",
+			wantCode:       200,
+			wantWorkflowID: "",
+			wantReview:     true,
+			wantSummarySub: "неисправности проектора",
+		},
+		{
+			name:      "forged_source_id_still_rejected_502",
+			action:    "reply",
+			llmOutput: `{"summary":"Проверка","reply":"Ответ","source_ids":["ticket:999999"]}`,
+			wantCode:  502,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h.structuredGenerator = func(context.Context, string, string) (string, bool, error) {
+				return tc.llmOutput, true, nil
+			}
+			w := call(tc.action)
+			if w.Code != tc.wantCode {
+				t.Fatalf("%s: status=%d want=%d body=%s", tc.name, w.Code, tc.wantCode, w.Body.String())
+			}
+			if tc.wantCode != 200 {
+				return
+			}
+			var body struct {
+				RequiresReview bool `json:"requires_review"`
+				Draft          struct {
+					WorkflowID string `json:"workflow_id"`
+					Summary    string `json:"summary"`
+				} `json:"draft"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if body.Draft.WorkflowID != tc.wantWorkflowID {
+				t.Fatalf("%s: workflow_id=%q want=%q", tc.name, body.Draft.WorkflowID, tc.wantWorkflowID)
+			}
+			if tc.wantReview && !body.RequiresReview {
+				t.Fatalf("%s: expected requires_review=true, got false: %s", tc.name, w.Body.String())
+			}
+			if tc.wantSummarySub != "" && !strings.Contains(body.Draft.Summary, tc.wantSummarySub) {
+				t.Fatalf("%s: summary %q missing %q", tc.name, body.Draft.Summary, tc.wantSummarySub)
+			}
+		})
+	}
+}
+
+func TestRound2SmartImportResilientJSONLocalizedDeptsAndKeywords(t *testing.T) {
+	base, err := knowledge.Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := NewSmartHandler(base, analyzer.New(base)).
+		WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))).
+		WithBuilderConfig(func(context.Context) (settings.BuilderConfig, error) {
+			return settings.BuilderConfig{
+				Departments: []settings.Department{
+					{Name: "IT", Description: "Дирекция цифровых технологий"},
+					{Name: "Facilities", Description: "Демонстрационная очередь АХО; официальный маршрут требует проверки"},
+					{Name: "Academic", Description: "Демонстрационная очередь обращений обучающихся"},
+				},
+			}, nil
+		})
+
+	cases := []struct {
+		name     string
+		response string
+		wantDept string
+	}{
+		{
+			name:     "raw_newlines_in_content_localized_dept_and_string_keywords",
+			response: "Готово:\n```json\n{\n  \"articles\": [\n    {\n      \"title\": \"Гостевой доступ к Wi-Fi FA-Guest\",\n      \"department\": \"Дирекция цифровых технологий\",\n      \"keywords\": \"FA-Guest, wi-fi, гостевой доступ\",\n      \"content_markdown\": \"## Назначение\nПодключение гостей к FA-Guest.\n\n## Шаги\n1. Выберите сеть FA-Guest.\n2. Пройдите SMS-авторизацию.\",\n    },\n  ]\n}\n```",
+			wantDept: "IT",
+		},
+		{
+			name:     "items_wrapper_missing_keywords_and_parenthetical_dept",
+			response: `{"items":[{"title":"Доступ в аудиторию","department":"ДЦТ (IT)","body":"Обратитесь на пост охраны корпуса."}]}`,
+			wantDept: "IT",
+		},
+		{
+			name:     "single_article_wrapper_and_semicolon_dept_description",
+			response: `{"article":{"heading":"Замена ламп в аудитории","department":"Демонстрационная очередь АХО; официальный маршрут требует проверки","markdown":"Оставьте заявку в АХО с указанием корпуса и номера аудитории."}}`,
+			wantDept: "Facilities",
+		},
+		{
+			name:     "unknown_dept_falls_back_to_default_department",
+			response: `{"title":"Подключение FA-Guest","department":"Несуществующий отдел","content":"Подключитесь к FA-Guest и подтвердите код из SMS."}`,
+			wantDept: "IT",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h.generator = func(context.Context, string, string) (string, bool, error) {
+				return tc.response, true, nil
+			}
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/kb/smart-import", strings.NewReader(`{"raw_text":"Инструкция Финансового университета по получению гостевого доступа к Wi-Fi сети FA-Guest.","default_department":"IT"}`))
+			w := httptest.NewRecorder()
+			h.SmartImport(w, req)
+			if w.Code != http.StatusCreated {
+				t.Fatalf("%s: status=%d body=%s", tc.name, w.Code, w.Body.String())
+			}
+			var resp struct {
+				Source   string              `json:"source"`
+				Count    int                 `json:"count"`
+				Articles []knowledgeDocument `json:"articles"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatal(err)
+			}
+			if resp.Source != "yandex" || resp.Count != 1 || len(resp.Articles) != 1 {
+				t.Fatalf("%s: expected source=yandex count=1, got %+v", tc.name, resp)
+			}
+			if resp.Articles[0].Department != tc.wantDept {
+				t.Fatalf("%s: department=%q want=%q", tc.name, resp.Articles[0].Department, tc.wantDept)
+			}
+			if len(resp.Articles[0].Keywords) == 0 {
+				t.Fatalf("%s: expected non-empty keywords", tc.name)
+			}
+		})
+	}
+}
+
+func TestRound2FromTicketsMixedDeptsRawNewlinesAndFallback(t *testing.T) {
+	db := replyTestDB(t)
+	ctx := security.WithPrincipal(context.Background(), security.Principal{ID: "owner", TenantID: "r2-from-tickets", Role: "admin"})
+	if _, err := db.Exec(ctx, `INSERT INTO workspaces(tenant_id,name,token_prefix,token_hash) VALUES('r2-from-tickets','FA Pilot','x','r2-ft-hash')`); err != nil {
+		t.Fatal(err)
+	}
+	var idFac, idHR, idIT int
+	if err := db.QueryRow(ctx, `INSERT INTO tickets(tenant_id,raw_text,department,status,operator_reply,requester_closed) VALUES('r2-from-tickets','Мерцают светильники в ауд. 312','Facilities','closed','Инженер АХО заменил LED-панели в аудитории 312.',TRUE) RETURNING id`).Scan(&idFac); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(ctx, `INSERT INTO tickets(tenant_id,raw_text,department,status,operator_reply,requester_closed) VALUES('r2-from-tickets','Я Соколов Игорь Николаевич, тел. +7 (915) 222-33-44, нужна справка 2-НДФЛ','HR','closed','Справка 2-НДФЛ выдаётся в каб. 108 по предъявлении удостоверения.',TRUE) RETURNING id`).Scan(&idHR); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(ctx, `INSERT INTO tickets(tenant_id,raw_text,department,status,operator_reply,requester_closed) VALUES('r2-from-tickets','Не работает проектор в ауд. 405','IT','closed','Заменили HDMI-кабель и проверили проектор.',TRUE) RETURNING id`).Scan(&idIT); err != nil {
+		t.Fatal(err)
+	}
+
+	base, _ := knowledge.Load(t.TempDir())
+	h := NewTicketsHandler(db, slog.New(slog.NewTextHandler(io.Discard, nil)), analyzer.New(base))
+	h.builderConfig = func(context.Context) (settings.BuilderConfig, error) {
+		return settings.BuilderConfig{
+			Departments: []settings.Department{
+				{Name: "IT", Description: "Дирекция цифровых технологий"},
+				{Name: "HR", Description: "Управление кадрового обеспечения"},
+				{Name: "Facilities", Description: "Демонстрационная очередь АХО; официальный маршрут требует проверки"},
+			},
+		}, nil
+	}
+	call := func(ids []int) *httptest.ResponseRecorder {
+		raw, _ := json.Marshal(map[string]any{"ticket_ids": ids})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/kb/from-tickets", strings.NewReader(string(raw))).WithContext(ctx)
+		w := httptest.NewRecorder()
+		h.DraftArticleFromTickets(w, req)
+		return w
+	}
+
+	// 1) Mixed departments + raw newlines inside JSON string + string/duplicate ticket IDs + extra key + localized dept -> 201!
+	h.structuredGenerator = func(context.Context, string, string) (string, bool, error) {
+		return "{\"title\":\"Общая памятка по типовым заявкам\",\"department\":\"Управление кадрового обеспечения\",\"keywords\":\"АХО, 2-НДФЛ, проектор\",\"content\":\"## Назначение\nПорядок обработки типовых обращений.\n\n## Шаги\n1. Определите подразделение.\n2. Передайте заявку профильному специалисту.\",\"source_ticket_ids\":[\"" + strconv.Itoa(idFac) + "\",\"#" + strconv.Itoa(idHR) + "\"," + strconv.Itoa(idHR) + "," + strconv.Itoa(idIT) + "],\"confidence\":0.9}", true, nil
+	}
+	w := call([]int{idIT, idHR, idFac})
+	if w.Code != http.StatusCreated {
+		t.Fatalf("mixed-dept raw-newline from-tickets failed: %d %s", w.Code, w.Body.String())
+	}
+	var art ManagedArticle
+	if err := json.Unmarshal(w.Body.Bytes(), &art); err != nil {
+		t.Fatal(err)
+	}
+	if art.Document.Department != "HR" || !strings.Contains(art.Document.Content, "\n\n## Шаги\n1. ") || len(art.Document.Sources) != 3 {
+		t.Fatalf("unexpected mixed-dept draft: %+v", art.Document)
+	}
+
+	// 2) Provider returns malformed JSON / error -> synthesizes clean structured markdown fallback (NOT 502!).
+	h.structuredGenerator = func(context.Context, string, string) (string, bool, error) {
+		return "", true, errDialogueInput
+	}
+	w = call([]int{idIT, idHR, idFac})
+	if w.Code != http.StatusCreated {
+		t.Fatalf("fallback draft on provider error failed: %d %s", w.Code, w.Body.String())
+	}
+	art = ManagedArticle{}
+	if err := json.Unmarshal(w.Body.Bytes(), &art); err != nil {
+		t.Fatal(err)
+	}
+	if art.Document.Department != "General" || !strings.Contains(art.Document.Content, "## Назначение\n") || !strings.Contains(art.Document.Content, "\n\n## Шаги\n1. ") || len(art.Document.Sources) != 3 {
+		t.Fatalf("synthesized fallback draft missing structure/newlines: %+v", art.Document)
+	}
+
+	// 3) Fabricated ticket ID STILL returns 502!
+	h.structuredGenerator = func(context.Context, string, string) (string, bool, error) {
+		return `{"title":"Тест","department":"IT","keywords":["тест"],"content":"Текст инструкции","source_ticket_ids":[999999]}`, true, nil
+	}
+	if w = call([]int{idIT}); w.Code != 502 {
+		t.Fatalf("fabricated ticket ID must still return 502, got %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestRound2IngestReplyTextSingleHashAndLocalizedDept(t *testing.T) {
+	// Unit checks for BuilderEscalationReplyText with both "#{ticket_id}" and "{ticket_id}" templates.
+	if got := channels.BuilderEscalationReplyText(48, "Дирекция цифровых технологий", "Заявка #{ticket_id} направлена в отдел {department}."); got != "Заявка #48 направлена в отдел Дирекция цифровых технологий." {
+		t.Fatalf("default template produced wrong text: %q", got)
+	}
+	if got := channels.BuilderEscalationReplyText(48, "ИТ-поддержка", ""); got != "Заявка #48 направлена в отдел ИТ-поддержка." {
+		t.Fatalf("empty template produced wrong text: %q", got)
+	}
+	if got := channels.BuilderEscalationReplyText(45, "Custom Ops", "Обращение {ticket_id} передано в {department}."); got != "Обращение #45 передано в Custom Ops." {
+		t.Fatalf("no-hash template produced wrong text: %q", got)
+	}
+
+	// End-to-end POST /api/v1/ingest returns single #ID and clean localized department name.
+	db := replyTestDB(t)
+	ctx := context.Background()
+	tenant := "r2-ingest-hash"
+	if _, err := db.Exec(ctx, `INSERT INTO workspaces(tenant_id,name,token_prefix,token_hash) VALUES($1,'FA Pilot','x','r2-ing-hash')`, tenant); err != nil {
+		t.Fatal(err)
+	}
+	base, _ := knowledge.Load(t.TempDir())
+	th := NewTicketsHandler(db, slog.New(slog.NewTextHandler(io.Discard, nil)), analyzer.New(base))
+	th.builderConfig = func(context.Context) (settings.BuilderConfig, error) {
+		return settings.BuilderConfig{
+			Departments:     []settings.Department{{Name: "IT", Description: "Дирекция цифровых технологий"}},
+			HandoffTemplate: "Заявка #{ticket_id} направлена в отдел {department}.",
+		}, nil
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/ingest", strings.NewReader(`{"channel":"api","sender":"student@fa.demo","message":"Не подключается VPN и корпоративный Wi-Fi на ноутбуке"}`)).WithContext(security.WithTenantID(ctx, tenant))
+	w := httptest.NewRecorder()
+	th.Ingest(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("ingest failed: %d %s", w.Code, w.Body.String())
+	}
+	var res channels.IngestResult
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(res.ReplyText, "##") {
+		t.Fatalf("ingest reply_text still contains double ##: %q", res.ReplyText)
+	}
+	wantPrefix := "Заявка #" + strconv.Itoa(res.TicketID) + " направлена в отдел Дирекция цифровых технологий."
+	if res.ReplyText != wantPrefix {
+		t.Fatalf("unexpected ingest reply_text: got %q want %q", res.ReplyText, wantPrefix)
+	}
+}

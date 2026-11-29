@@ -1884,14 +1884,16 @@
         'Авансовый отчёт после служебной командировки — какие документы приложить?';
     } else if (type === 'bot') {
       channel.value = 'bot';
-      sender.value = '@alex_dev';
+      sender.value = '@student_fa';
       subject.value = '';
-      message.value = 'Привет, почему не работает сервер в кластере NL-1? Всё упало!';
+      message.value =
+        'Здравствуйте! В аудитории 405 не работает беспроводной интернет FA-WiFi на ноутбуке, выдаёт ошибку авторизации.';
     } else {
       channel.value = 'email';
-      sender.value = 'client@company.ru';
-      subject.value = 'Лежит сервер!';
-      message.value = 'Здравствуйте! У нас перестал отвечать VPS-сервер в кластере NL-1, сайты выдают 502.';
+      sender.value = 'student@fa.demo';
+      subject.value = 'Не работает FA-WiFi в ауд. 405';
+      message.value =
+        'Добрый день! В аудитории 405 на Ленинградском пр-те не подключается ноутбук к сети FA-WiFi, выдаёт ошибку авторизации.';
     }
   }
 
