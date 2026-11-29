@@ -181,6 +181,9 @@ func AllowRequest(role, method, path string) bool {
 		if len(parts) == 2 && parts[1] == "copilot" {
 			return role == "operator" && (method == "GET" || method == "POST")
 		}
+		if len(parts) == 2 && parts[1] == "onec-context" {
+			return role == "operator" && method == http.MethodGet
+		}
 		if len(parts) == 2 && method == http.MethodPost {
 			if parts[1] == "read" {
 				return role == "operator"
@@ -247,7 +250,7 @@ func authorizePrincipal(w http.ResponseWriter, r *http.Request, db *pgxpool.Pool
 		}
 		if restricted {
 			path := r.URL.Path
-			if strings.HasPrefix(path, "/api/analytics") || path == "/api/stats" || strings.HasPrefix(path, "/api/optimization") || strings.HasPrefix(path, "/api/knowledge") || strings.HasPrefix(path, "/api/v1/kb/") || strings.HasSuffix(path, "/copilot") {
+			if strings.HasPrefix(path, "/api/analytics") || path == "/api/stats" || path == "/api/audit" || strings.HasPrefix(path, "/api/audit/") || strings.HasPrefix(path, "/api/optimization") || strings.HasPrefix(path, "/api/knowledge") || strings.HasPrefix(path, "/api/v1/kb/") || strings.HasSuffix(path, "/copilot") {
 				ingestError(w, 403, "Для этого раздела требуется доступ ко всей организации")
 				return false
 			}

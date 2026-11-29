@@ -36,10 +36,18 @@ func (h *TicketsHandler) IntakePreview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, err.Error())
 		return
 	}
-	writeJSON(w, 200, h.IntakePlan(r.Context(), input.Message, input.Details))
+	plan := h.IntakePlan(r.Context(), input.Message, input.Details)
+	if !plan.Ready && len(plan.Fields) > 0 {
+		h.intakeAI.recordPreview(r.Context(), input.Message, plan.Fields)
+	}
+	writeJSON(w, 200, plan)
 }
 
 func (h *TicketsHandler) IntakePlan(ctx context.Context, message string, details intake.Details) intake.Plan {
+	return h.intakePlanWithCap(ctx, message, details, -1)
+}
+
+func (h *TicketsHandler) intakePlanWithCap(ctx context.Context, message string, details intake.Details, maxCap int) intake.Plan {
 	policy := settings.AIPolicy{}
 	if h.db != nil {
 		cfg, err := settings.LoadPlatform(ctx, h.db, security.TenantID(ctx))
@@ -49,8 +57,13 @@ func (h *TicketsHandler) IntakePlan(ctx context.Context, message string, details
 		policy = cfg.AI
 	}
 	limit := -1
-	if policy.Mode != "" {
+	if policy.ClarificationLimitSet || policy.ClarificationLimit > 0 {
 		limit = policy.ClarificationLimit
+	}
+	if maxCap >= 0 {
+		if limit < 0 || maxCap < limit {
+			limit = maxCap
+		}
 	}
 	fallback := intake.Plan{}
 	return h.contextualIntakePlan(ctx, message, details, limit, policy, fallback)

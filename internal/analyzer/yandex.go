@@ -53,6 +53,15 @@ func (a *Analyzer) GenerateStructured(ctx context.Context, systemPrompt, userTex
 	if policyErr != nil || policy.DenyPersonalData && masked.MaskedCount > 0 {
 		return "", false, nil
 	}
+	return a.callYandexStructured(ctx, systemPrompt, masked.MaskedText)
+}
+
+// callYandexStructured executes a governed structured Yandex completion for
+// inputs whose untrusted user portions were already policy-checked and masked.
+func (a *Analyzer) callYandexStructured(ctx context.Context, systemPrompt, safeUserText string) (string, bool, error) {
+	if !providerAllowed("yandex") || strings.TrimSpace(os.Getenv("YANDEX_API_KEY")) == "" {
+		return "", false, nil
+	}
 	folder, model, err := yandexConfig()
 	if err != nil {
 		return "", false, err
@@ -63,7 +72,7 @@ func (a *Analyzer) GenerateStructured(ctx context.Context, systemPrompt, userTex
 	defer func() { <-a.llmSlots }()
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	payload := map[string]any{"model": model, "temperature": 0.1, "max_tokens": 4096, "response_format": map[string]string{"type": "json_object"}, "messages": []map[string]string{{"role": "system", "content": systemPrompt + "\nReturn exactly one JSON object."}, {"role": "user", "content": masked.MaskedText}}}
+	payload := map[string]any{"model": model, "temperature": 0.1, "max_tokens": 4096, "response_format": map[string]string{"type": "json_object"}, "messages": []map[string]string{{"role": "system", "content": systemPrompt + "\nReturn exactly one JSON object."}, {"role": "user", "content": safeUserText}}}
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return "", false, err
@@ -100,9 +109,26 @@ func (a *Analyzer) GenerateStructured(ctx context.Context, systemPrompt, userTex
 		return "", true, fmt.Errorf("invalid Yandex response envelope")
 	}
 	choice := envelope.Choices[0]
-	content := strings.TrimSpace(choice.Message.Content)
+	content := stripJSONCodeFence(choice.Message.Content)
 	if choice.FinishReason == "length" || !json.Valid([]byte(content)) || !strings.HasPrefix(content, "{") {
 		return "", true, fmt.Errorf("invalid or truncated Yandex JSON response")
 	}
 	return content, true, nil
+}
+
+func stripJSONCodeFence(content string) string {
+	content = strings.TrimSpace(content)
+	if strings.HasPrefix(content, "```") {
+		rest := strings.TrimPrefix(content, "```")
+		if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
+			lang := strings.TrimSpace(rest[:nl])
+			if lang == "" || strings.EqualFold(lang, "json") {
+				rest = rest[nl+1:]
+				if end := strings.LastIndex(rest, "```"); end >= 0 && strings.TrimSpace(rest[end+3:]) == "" {
+					return strings.TrimSpace(rest[:end])
+				}
+			}
+		}
+	}
+	return content
 }

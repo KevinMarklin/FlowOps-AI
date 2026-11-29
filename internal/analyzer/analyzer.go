@@ -20,6 +20,26 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+type RegulationStep struct {
+	ID            string `json:"id"`
+	Text          string `json:"text"`
+	Selected      bool   `json:"selected"`
+	SkippedReason string `json:"skipped_reason,omitempty"`
+}
+
+type AITrace struct {
+	Provider            string           `json:"provider"`
+	Model               string           `json:"model"`
+	LatencyMS           int64            `json:"latency_ms"`
+	DataLoggingDisabled bool             `json:"data_logging_disabled"`
+	PIIMaskedCount      int              `json:"pii_masked_count"`
+	PIIMaskedTypes      []string         `json:"pii_masked_types"`
+	MaskedInputPreview  string           `json:"masked_input_preview"`
+	SourceTitle         string           `json:"source_title"`
+	GroundedMode        bool             `json:"grounded_mode"`
+	RegulationSteps     []RegulationStep `json:"regulation_steps"`
+}
+
 type Result struct {
 	AutoResolve      bool     `json:"-"`
 	Department       string   `json:"department"`
@@ -29,6 +49,7 @@ type Result struct {
 	AnswerSource     string   `json:"-"`
 	PIIMaskedCount   int      `json:"pii_masked_count"`
 	PIIMaskedTypes   []string `json:"pii_masked_types"`
+	Trace            *AITrace `json:"-"`
 }
 
 type Analyzer struct {
@@ -41,6 +62,9 @@ type Analyzer struct {
 	budgetCount     int
 	base            *knowledge.Base
 	client          *http.Client
+	caMu            sync.Mutex
+	caTransport     *cachedYandexTransport
+	embCache        *embeddingCache
 	modelMu         sync.RWMutex
 	googleModel     string
 	tokenMu         sync.Mutex
@@ -72,7 +96,12 @@ func (a *Analyzer) TenantKnowledge(ctx context.Context) (*knowledge.Base, error)
 }
 
 func New(base *knowledge.Base) *Analyzer {
-	a := &Analyzer{llmSlots: make(chan struct{}, 4), base: base, client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: rejectProviderRedirect}}
+	a := &Analyzer{
+		llmSlots: make(chan struct{}, 4),
+		base:     base,
+		client:   &http.Client{Timeout: 15 * time.Second, CheckRedirect: rejectProviderRedirect},
+		embCache: newEmbeddingCache(500),
+	}
 	a.setProviderForConfig()
 	mode, name, model := a.ActiveProvider()
 	if mode == "llm" {
@@ -147,6 +176,7 @@ func (a *Analyzer) AnalyzeWithSender(ctx context.Context, rawText, sender string
 			result.PIIMaskedCount, result.PIIMaskedTypes = masked.MaskedCount, masked.MaskedTypes
 			releaseClassificationSlot()
 			result = a.attachSafeAnswer(ctx, result, rawText, builderConfig)
+			result.Trace = buildAITrace(providerName, shortModelName(provider.model()), time.Since(started).Milliseconds(), masked, result.Trace)
 			a.setActiveProvider("llm", provider.name, provider.model())
 			slog.Info(fmt.Sprintf("[AI] Analyzed by: %s | department=%s | priority=%s | duration_ms=%d", providerName, result.Department, result.Priority, time.Since(started).Milliseconds()))
 			return a.applyAIPolicy(ctx, result)
@@ -164,6 +194,7 @@ func (a *Analyzer) AnalyzeWithSender(ctx context.Context, rawText, sender string
 	if sentToModel {
 		result.PIIMaskedCount = masked.MaskedCount
 	}
+	result.Trace = buildAITrace("Локальный анализатор", "heuristic", time.Since(started).Milliseconds(), masked, result.Trace)
 	a.setActiveProvider("heuristic_fallback", "Локальный анализатор", "")
 	slog.Info(fmt.Sprintf("[AI] Analyzed by: Local Heuristic (fallback) | department=%s | priority=%s | duration_ms=%d", result.Department, result.Priority, time.Since(started).Milliseconds()))
 	return a.applyAIPolicy(ctx, result)
@@ -172,6 +203,7 @@ func (a *Analyzer) AnalyzeWithSender(ctx context.Context, rawText, sender string
 // AnalyzeSandbox runs the same local/LLM classification and RAG lookup as a
 // ticket without persisting state or dispatching messages.
 func (a *Analyzer) AnalyzeSandbox(ctx context.Context, message string) Result {
+	started := time.Now()
 	if reason := security.CheckPromptInput(message, security.MaxTicketBytes); reason != "" {
 		return reviewResult(reason)
 	}
@@ -212,6 +244,8 @@ func (a *Analyzer) AnalyzeSandbox(ctx context.Context, message string) Result {
 			result.PIIMaskedTypes = masked.MaskedTypes
 			releaseClassificationSlot()
 			result = a.attachSafeAnswer(ctx, result, message, builderConfig)
+			providerName := strings.TrimSuffix(provider.name, " (РФ контур)")
+			result.Trace = buildAITrace(providerName, shortModelName(provider.model()), time.Since(started).Milliseconds(), masked, result.Trace)
 			a.setActiveProvider("llm", provider.name, provider.model())
 			return a.applyAIPolicy(ctx, result)
 		}
@@ -222,8 +256,51 @@ func (a *Analyzer) AnalyzeSandbox(ctx context.Context, message string) Result {
 	result = unmaskResult(result, masked)
 	result.PIIMaskedCount = masked.MaskedCount
 	result.PIIMaskedTypes = masked.MaskedTypes
+	result.Trace = buildAITrace("Локальный анализатор", "heuristic", time.Since(started).Milliseconds(), masked, result.Trace)
 	a.setActiveProvider("heuristic_fallback", "Локальный анализатор", "")
 	return a.applyAIPolicy(ctx, result)
+}
+
+func shortModelName(model string) string {
+	model = strings.TrimSpace(model)
+	if i := strings.LastIndex(model, "/"); i >= 0 && i+1 < len(model) {
+		return model[i+1:]
+	}
+	return model
+}
+
+func maskedInputPreview(maskedText string) string {
+	cleaned := strings.Join(strings.Fields(maskedText), " ")
+	runes := []rune(cleaned)
+	if len(runes) > 400 {
+		return strings.TrimSpace(string(runes[:397])) + "..."
+	}
+	return cleaned
+}
+
+func buildAITrace(provider, model string, latencyMS int64, masked security.MaskResult, existing *AITrace) *AITrace {
+	tokenTypes := masked.TokenTypes
+	if tokenTypes == nil {
+		tokenTypes = []string{}
+	}
+	trace := &AITrace{
+		Provider:            provider,
+		Model:               model,
+		LatencyMS:           latencyMS,
+		DataLoggingDisabled: true,
+		PIIMaskedCount:      masked.MaskedCount,
+		PIIMaskedTypes:      append([]string{}, tokenTypes...),
+		MaskedInputPreview:  maskedInputPreview(masked.MaskedText),
+		RegulationSteps:     []RegulationStep{},
+	}
+	if existing != nil {
+		trace.SourceTitle = existing.SourceTitle
+		trace.GroundedMode = existing.GroundedMode
+		if existing.RegulationSteps != nil {
+			trace.RegulationSteps = existing.RegulationSteps
+		}
+	}
+	return trace
 }
 
 func unmaskResult(result Result, masked security.MaskResult) Result {
@@ -430,7 +507,14 @@ func (a *Analyzer) valid(result Result, configs ...settings.BuilderConfig) bool 
 }
 
 func prettySource(document *knowledge.Document) string {
-	return "[Источник: «" + document.Title + "» (" + filepath.ToSlash(filepath.Join("knowledge_base", document.Filename)) + ")]"
+	title := strings.TrimSpace(document.Title)
+	if title == "" || strings.HasPrefix(title, "kb-managed-") {
+		title = "Регламент базы знаний"
+	}
+	if document.Filename == "" || strings.HasPrefix(document.Filename, "kb-managed-") {
+		return "[Источник: «" + title + "»]"
+	}
+	return "[Источник: «" + title + "» (" + filepath.ToSlash(filepath.Join("knowledge_base", document.Filename)) + ")]"
 }
 
 func hasAny(text string, terms ...string) bool {

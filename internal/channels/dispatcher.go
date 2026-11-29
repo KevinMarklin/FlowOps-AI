@@ -39,6 +39,17 @@ func (d *TenantDispatcher) Dispatch(ctx context.Context, tenant, channel, sender
 	return NewDispatcher(config).Dispatch(ctx, channel, sender, ticketID, originalSubject, originalMessage, reply)
 }
 
+func (d *TenantDispatcher) EnabledChannels(ctx context.Context, tenant string) []string {
+	if d == nil || d.load == nil {
+		return []string{"Web"}
+	}
+	config, err := d.load(ctx, tenant)
+	if err != nil {
+		return []string{"Web"}
+	}
+	return NewDispatcher(config).EnabledChannels()
+}
+
 func (d *Dispatcher) Dispatch(ctx context.Context, channel, sender string, ticketID int, originalSubject, originalMessage, reply string) error {
 	reply = OperatorReplyText(ticketID, reply)
 	switch channel {

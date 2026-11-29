@@ -171,7 +171,8 @@ func TestImportLongUnicodeHeadingDoesNotPanic(t *testing.T) {
 
 func TestSmartImportHonorsSensitiveDataPolicy(t *testing.T) {
 	t.Setenv("FLOWOPS_AI_ALLOW_SENSITIVE", "false")
-	for _, text := range []string{"Зарплата сотрудников и порядок выплаты премии", "Для вопросов пишите person@example.org"} {
+	// Sensitive topics and raw OTP/CVV secrets must never reach the external generator.
+	for _, text := range []string{"Зарплата сотрудников и порядок выплаты премии", "Код подтверждения OTP: 482910 для входа в портал"} {
 		base, err := knowledge.Load(t.TempDir())
 		if err != nil {
 			t.Fatal(err)
@@ -187,5 +188,43 @@ func TestSmartImportHonorsSensitiveDataPolicy(t *testing.T) {
 		if w.Code != 201 || !strings.Contains(w.Body.String(), `"source":"fallback"`) {
 			t.Fatalf("local import failed: %d %s", w.Code, w.Body.String())
 		}
+	}
+	// Explicit credentials are rejected with 400 before reaching the external generator.
+	{
+		base, err := knowledge.Load(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := NewSmartHandler(base, analyzer.New(base))
+		h.generator = func(context.Context, string, string) (string, bool, error) {
+			t.Fatal("credential source reached external generator")
+			return "", false, nil
+		}
+		r := httptest.NewRequest("POST", "/api/v1/kb/smart-import", jsonBody(map[string]any{"raw_text": "Временный пароль: SuperSecretPassword123 для входа", "default_department": "General"}))
+		w := httptest.NewRecorder()
+		h.SmartImport(w, r)
+		if w.Code != 400 {
+			t.Fatalf("expected 400 for explicit credential, got %d %s", w.Code, w.Body.String())
+		}
+	}
+	// Contact PII may reach the external generator ONLY after PII Shield masks it.
+	base, err := knowledge.Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := NewSmartHandler(base, analyzer.New(base))
+	var seenInput string
+	h.generator = func(_ context.Context, _, input string) (string, bool, error) {
+		seenInput = input
+		return `{"articles":[{"title":"Контакты поддержки","department":"General","keywords":["контакты"],"content_markdown":"Для обращений используйте [EMAIL_1]."}]}`, true, nil
+	}
+	r := httptest.NewRequest("POST", "/api/v1/kb/smart-import", jsonBody(map[string]any{"raw_text": "Для вопросов пишите person@example.org", "default_department": "General"}))
+	w := httptest.NewRecorder()
+	h.SmartImport(w, r)
+	if w.Code != 201 {
+		t.Fatalf("masked import failed: %d %s", w.Code, w.Body.String())
+	}
+	if strings.Contains(seenInput, "person@example.org") || !strings.Contains(seenInput, "[EMAIL_1]") {
+		t.Fatalf("raw PII leaked or was not masked before external generator: %q", seenInput)
 	}
 }

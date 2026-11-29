@@ -11,7 +11,6 @@ import (
 	"errors"
 	"io"
 	"mime"
-	"net"
 	"net/http"
 	"net/mail"
 	"net/url"
@@ -92,10 +91,7 @@ func publicAuthJSON(w http.ResponseWriter, r *http.Request, target any) bool {
 	return true
 }
 func (h *PasswordHandler) permit(w http.ResponseWriter, r *http.Request, email string) bool {
-	ip := r.RemoteAddr
-	if host, _, err := net.SplitHostPort(ip); err == nil {
-		ip = host
-	}
+	ip := RequestClientIP(r)
 	now := time.Now()
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -105,15 +101,18 @@ func (h *PasswordHandler) permit(w http.ResponseWriter, r *http.Request, email s
 		}
 	}
 	for _, key := range []string{"ip:" + ip, "email:" + digest(email)} {
-		window := h.windows[key]
-		if now.Sub(window.started) > time.Minute {
+		window, exists := h.windows[key]
+		if !exists || now.Sub(window.started) > time.Minute {
+			if !exists && len(h.windows) >= 10000 {
+				evictOldestWorkspaceWindow(h.windows)
+			}
 			window = workspaceRateWindow{started: now}
 		}
 		limit := 15
 		if strings.HasPrefix(key, "ip:") {
 			limit = 60
 		}
-		if window.count >= limit || len(h.windows) > 10000 {
+		if window.count >= limit {
 			w.Header().Set("Retry-After", "60")
 			ingestError(w, 429, "Слишком много попыток. Повторите через минуту.")
 			return false
@@ -122,6 +121,20 @@ func (h *PasswordHandler) permit(w http.ResponseWriter, r *http.Request, email s
 		h.windows[key] = window
 	}
 	return true
+}
+
+func evictOldestWorkspaceWindow(windows map[string]workspaceRateWindow) {
+	oldestKey := ""
+	var oldestTime time.Time
+	for k, w := range windows {
+		if oldestKey == "" || w.started.Before(oldestTime) {
+			oldestKey = k
+			oldestTime = w.started
+		}
+	}
+	if oldestKey != "" {
+		delete(windows, oldestKey)
+	}
 }
 func passwordSlot(w http.ResponseWriter) bool {
 	select {

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -16,6 +17,9 @@ func NewPool(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse database config: %w", err)
+	}
+	if !strings.Contains(strings.ToLower(databaseURL), "pool_max_conns=") {
+		config.MaxConns = int32(max(20, runtime.NumCPU()*4))
 	}
 	config.ConnConfig.RuntimeParams["client_encoding"] = "UTF8"
 	config.ConnConfig.RuntimeParams["timezone"] = "UTC"
@@ -107,7 +111,7 @@ CREATE TABLE IF NOT EXISTS tickets (
 			tenant_id TEXT NOT NULL DEFAULT 'default',
 			id BOOLEAN NOT NULL DEFAULT TRUE CHECK (id),
 			widget_title TEXT NOT NULL DEFAULT 'Онлайн-поддержка',
-			widget_color TEXT NOT NULL DEFAULT '#2563eb',
+			widget_color TEXT NOT NULL DEFAULT '#0b5367',
 			widget_greeting TEXT NOT NULL DEFAULT 'Здравствуйте! Чем мы можем помочь?',
 			builder_config JSONB NOT NULL DEFAULT '{}'::jsonb,
 			channel_config JSONB NOT NULL DEFAULT '{}'::jsonb,
@@ -127,8 +131,9 @@ CREATE TABLE IF NOT EXISTS tickets (
 		`CREATE TABLE IF NOT EXISTS channel_bindings (identity TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, channel TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`,
 		`DO $$ DECLARE c TEXT; BEGIN SELECT conname INTO c FROM pg_constraint WHERE conrelid='channel_bindings'::regclass AND contype='u' AND pg_get_constraintdef(oid)='UNIQUE (tenant_id, channel)'; IF c IS NOT NULL THEN EXECUTE format('ALTER TABLE channel_bindings DROP CONSTRAINT %I',c); END IF; END $$`,
 		`ALTER TABLE app_settings ADD COLUMN IF NOT EXISTS widget_title TEXT NOT NULL DEFAULT 'Онлайн-поддержка'`,
-		`ALTER TABLE app_settings ADD COLUMN IF NOT EXISTS widget_color TEXT NOT NULL DEFAULT '#2563eb'`,
+		`ALTER TABLE app_settings ADD COLUMN IF NOT EXISTS widget_color TEXT NOT NULL DEFAULT '#0b5367'`,
 		`ALTER TABLE app_settings ADD COLUMN IF NOT EXISTS widget_greeting TEXT NOT NULL DEFAULT 'Здравствуйте! Чем мы можем помочь?'`,
+		`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS ai_trace JSONB`,
 		`INSERT INTO app_settings(tenant_id,id) VALUES ('default',TRUE) ON CONFLICT (tenant_id,id) DO NOTHING`,
 	} {
 		if _, err := pool.Exec(ctx, statement); err != nil {

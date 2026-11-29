@@ -186,10 +186,10 @@ func (a *Analyzer) attachSafeAnswer(ctx context.Context, result Result, rawText 
 	if err != nil {
 		return result
 	}
-	doc := base.FindRelevant(rawText, result.Department)
+	doc := a.findRelevantHybrid(ctx, base, rawText, result.Department)
 	// Preserve a matching source in the classified current department. Search
 	// across departments only when it has no source, avoiding historical-topic overrides.
-	if candidate := base.FindRelevant(rawText, "Unassigned"); doc == nil && candidate != nil {
+	if candidate := a.findRelevantHybrid(ctx, base, rawText, "Unassigned"); doc == nil && candidate != nil {
 		allowed := candidate.Department == "General" || len(configs) == 0 || configs[0].Departments == nil
 		if len(configs) > 0 {
 			for _, department := range configs[0].Departments {
@@ -219,19 +219,34 @@ func (a *Analyzer) attachSafeAnswer(ctx context.Context, result Result, rawText 
 	if security.MaskPII(doc.Content).MaskedCount > 0 {
 		return reviewResult("knowledge_contains_personal_data")
 	}
-	if answer, attempted := a.selectGroundedAnswer(ctx, rawText, doc); attempted {
+	trace := &AITrace{SourceTitle: strings.TrimSpace(doc.Title)}
+	if answer, attempted, steps := a.selectGroundedAnswerWithSteps(ctx, rawText, doc); attempted {
+		trace.GroundedMode = true
+		trace.RegulationSteps = steps
+		result.Trace = trace
 		result.RAGAnswer = answer
 		if answer != nil {
 			result.AnswerSource = doc.Filename
 		}
 		return result
 	}
+	fragments := answerFragments(doc.Content)
 	// Without a model, replaying a whole regulation after reported failures
 	// would repeat completed steps instead of adapting the next action.
 	if reportsFailedAttempts(rawText) {
+		trace.GroundedMode = false
+		trace.RegulationSteps = buildRegulationSteps(rawText, fragments, nil)
+		result.Trace = trace
 		result.AutoResolve = false
 		return result
 	}
+	allSelected := make(map[string]bool, len(fragments))
+	for _, f := range fragments {
+		allSelected[f.ID] = true
+	}
+	trace.GroundedMode = false
+	trace.RegulationSteps = buildRegulationSteps(rawText, fragments, allSelected)
+	result.Trace = trace
 	answer := strings.TrimSpace(doc.Content) + "\n\n" + prettySource(doc)
 	result.RAGAnswer = &answer
 	result.AnswerSource = doc.Filename
@@ -257,12 +272,17 @@ func readProviderBody(body io.Reader) ([]byte, error) {
 
 // Per-process budget also protects against repeated bypass attempts and cost DoS.
 // Distributed deployments must additionally rate-limit at their gateway.
-func (a *Analyzer) acquireModelSlot() bool {
-	select {
-	case a.llmSlots <- struct{}{}:
-	default:
-		return false
+func (a *Analyzer) hasGlobalBudget() bool {
+	a.budgetMu.Lock()
+	defer a.budgetMu.Unlock()
+	if time.Since(a.budgetStart) >= time.Minute {
+		a.budgetStart = time.Now()
+		a.budgetCount = 0
 	}
+	return a.budgetCount < 60
+}
+
+func (a *Analyzer) consumeGlobalBudget() bool {
 	a.budgetMu.Lock()
 	defer a.budgetMu.Unlock()
 	if time.Since(a.budgetStart) >= time.Minute {
@@ -270,10 +290,22 @@ func (a *Analyzer) acquireModelSlot() bool {
 		a.budgetCount = 0
 	}
 	if a.budgetCount >= 60 {
-		<-a.llmSlots
 		return false
 	}
 	a.budgetCount++
+	return true
+}
+
+func (a *Analyzer) acquireModelSlot() bool {
+	select {
+	case a.llmSlots <- struct{}{}:
+	default:
+		return false
+	}
+	if !a.consumeGlobalBudget() {
+		<-a.llmSlots
+		return false
+	}
 	return true
 }
 

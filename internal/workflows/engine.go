@@ -197,7 +197,14 @@ func (e *Engine) advance(ctx context.Context) (bool, error) {
 			}
 		case "transfer":
 			var eligible bool
-			actionErr = actionTx.QueryRow(ctx, `SELECT $2 IN ('General','Unassigned') OR EXISTS(SELECT 1 FROM app_settings a CROSS JOIN jsonb_array_elements(COALESCE(a.builder_config->'departments','[]')) d WHERE a.tenant_id=$1 AND d->>'name'=$2)`, tenant, n.Department).Scan(&eligible)
+			actionErr = actionTx.QueryRow(ctx, `SELECT $2 IN ('General','Unassigned')
+			  OR EXISTS(
+			    SELECT 1 FROM app_settings a WHERE a.tenant_id=$1 AND (
+			      (NOT (a.builder_config ? 'departments') AND $2 IN ('IT','Billing','HR','Accounting','Facilities'))
+			      OR EXISTS(SELECT 1 FROM jsonb_array_elements(COALESCE(NULLIF(a.builder_config->'departments','null'::jsonb),'[]'::jsonb)) d WHERE d->>'name'=$2)
+			    )
+			  )
+			  OR (NOT EXISTS(SELECT 1 FROM app_settings WHERE tenant_id=$1) AND $2 IN ('IT','Billing','HR','Accounting','Facilities'))`, tenant, n.Department).Scan(&eligible)
 			if actionErr == nil && !eligible {
 				actionErr = errors.New("department unavailable")
 			}
@@ -228,8 +235,21 @@ func (e *Engine) advance(ctx context.Context) (bool, error) {
 				}
 				return true, tx.Commit(ctx)
 			}
+			// Release the database transaction before performing outbound HTTP,
+			// keeping a short lease on the step so concurrent workers do not duplicate it.
+			_ = actionTx.Rollback(ctx)
+			if _, err = tx.Exec(ctx, `UPDATE workflow_steps SET started_at=COALESCE(started_at,NOW()),next_attempt=NOW()+INTERVAL '30 seconds' WHERE run_id=$1 AND node_id=$2`, id, n.ID); err != nil {
+				return false, err
+			}
+			if _, err = tx.Exec(ctx, `UPDATE workflow_runs SET updated_at=NOW() WHERE id=$1`, id); err != nil {
+				return false, err
+			}
+			if err = tx.Commit(ctx); err != nil {
+				return false, err
+			}
 			payload, _ := json.Marshal(map[string]any{"workflow_id": id, "ticket_id": ticket, "step_id": n.ID})
-			actionErr = e.Callbacks.PostWithKey(ctx, n.Endpoint, bytes.NewReader(payload), "workflow:"+id+":"+n.ID)
+			callErr := e.Callbacks.PostWithKey(ctx, n.Endpoint, bytes.NewReader(payload), "workflow:"+id+":"+n.ID)
+			return true, e.recordHTTPStepResult(ctx, id, tenant, ticket, actor, n, attempts, callErr)
 		}
 		if actionErr != nil {
 			_ = actionTx.Rollback(ctx)
@@ -269,6 +289,45 @@ func (e *Engine) advance(ctx context.Context) (bool, error) {
 	}
 	return true, tx.Commit(ctx)
 }
+func (e *Engine) recordHTTPStepResult(ctx context.Context, id, tenant string, ticket int, actor string, n Node, attempts int, callErr error) error {
+	tx, err := e.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var runState string
+	if err = tx.QueryRow(ctx, `SELECT state FROM workflow_runs WHERE id=$1 FOR UPDATE`, id).Scan(&runState); err != nil {
+		return err
+	}
+	if runState != "running" {
+		return tx.Commit(ctx)
+	}
+	nextState := "done"
+	safeError := ""
+	if callErr != nil {
+		attempts++
+		safeError = "Действие не выполнено"
+		nextState = "pending"
+		if attempts > n.Retries {
+			nextState = "failed"
+		}
+	}
+	delay := time.Duration(1<<min(attempts, 6)) * time.Second
+	if _, err = tx.Exec(ctx, `UPDATE workflow_steps SET state=$3,attempts=$4,error=$5,started_at=COALESCE(started_at,NOW()),finished_at=CASE WHEN $3 IN ('done','failed') THEN NOW() ELSE NULL END,next_attempt=NOW()+$6::double precision*INTERVAL '1 second' WHERE run_id=$1 AND node_id=$2`, id, n.ID, nextState, attempts, safeError, delay.Seconds()); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO ticket_events(tenant_id,ticket_id,event_type,actor,payload) VALUES($1,$2,'workflow_step',$3,jsonb_build_object('run_id',$4::text,'node_id',$5::text,'state',$6::text))`, tenant, ticket, actor, id, n.ID, nextState); err != nil {
+		return err
+	}
+	if nextState == "failed" {
+		return finish(ctx, tx, id, tenant, ticket, "failed")
+	}
+	if _, err = tx.Exec(ctx, `UPDATE workflow_runs SET updated_at=NOW() WHERE id=$1`, id); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 func finish(ctx context.Context, tx pgx.Tx, id, tenant string, ticket int, state string) error {
 	if _, err := tx.Exec(ctx, `UPDATE workflow_runs SET state=$2,updated_at=NOW() WHERE id=$1`, id, state); err != nil {
 		return err

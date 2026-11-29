@@ -27,13 +27,14 @@ type CopilotContext struct {
 	currentRequest string
 }
 
-func (h *TicketsHandler) copilotContext(ctx context.Context, id int) (CopilotContext, string, error) {
+func (h *TicketsHandler) copilotContext(ctx context.Context, id int, forGeneration ...bool) (CopilotContext, string, error) {
+	generate := len(forGeneration) > 0 && forGeneration[0]
 	var raw, department, summary string
 	err := h.db.QueryRow(ctx, `SELECT raw_text,COALESCE(department,''),COALESCE(extracted_summary,'') FROM tickets WHERE tenant_id=$1 AND id=$2`, security.TenantID(ctx), id).Scan(&raw, &department, &summary)
 	if err != nil {
 		return CopilotContext{}, "", err
 	}
-	if security.CheckPromptInput(raw, security.MaxTicketBytes) != "" {
+	if generate && security.CheckPromptInput(raw, security.MaxTicketBytes) != "" {
 		return CopilotContext{}, "", errDialogueInput
 	}
 	// Retrieve against the latest employee request, not a possibly resolved original
@@ -49,7 +50,7 @@ func (h *TicketsHandler) copilotContext(ctx context.Context, id int) (CopilotCon
 		if err = messageRows.Scan(&role, &body); err != nil {
 			break
 		}
-		if security.CheckPromptInput(body, security.MaxTicketBytes) != "" || !analyzer.ExternalModelInputAllowed(body) {
+		if generate && (security.CheckPromptInput(body, security.MaxTicketBytes) != "" || !analyzer.ExternalModelInputAllowed(body)) {
 			messageRows.Close()
 			return CopilotContext{}, "", errDialogueInput
 		}
@@ -123,7 +124,7 @@ func (h *TicketsHandler) copilotContext(ctx context.Context, id int) (CopilotCon
 		s.Text = security.MaskPII(s.Text).MaskedText
 		prompt.WriteString("\nИсточник " + s.ID + ": " + s.Text + "\n")
 	}
-	if !analyzer.ExternalModelInputAllowed(raw) || prompt.Len() > 50000 {
+	if generate && (!analyzer.ExternalModelInputAllowed(raw) || prompt.Len() > 50000) {
 		return result, "", errDialogueInput
 	}
 	return result, prompt.String(), nil
@@ -141,7 +142,7 @@ func (h *TicketsHandler) Copilot(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	contextData, prompt, err := h.copilotContext(ctx, id)
+	contextData, prompt, err := h.copilotContext(ctx, id, r.Method != http.MethodGet)
 	if err != nil {
 		if err == errDialogueInput {
 			writeError(w, 400, "Контекст требует ручной проверки или превышает допустимый размер")

@@ -47,12 +47,19 @@ func (a *Analyzer) approvedProviders() []approvedProvider {
 	return []approvedProvider{{"Yandex AI Studio", func() string { _, model, _ := yandexConfig(); return model }, a.analyzeWithYandex}}
 }
 
-var sensitiveTopic = regexp.MustCompile(`(?i)(зарплат|оклад|выплат|плат[её]ж|оплат|финанс|банков|паспорт|снилс|персональн|сч[её]т|salary|payroll|payment|bank|account|passport|medical)`)
+var sensitiveTopic = regexp.MustCompile(`(?i)(зарплат|оклад|выплат|плат[её]ж|оплат|банков|паспорт|снилс|персональн|сч[её]т|salary|payroll|payment|bank|account|passport|medical)`)
+var rawSecretPattern = regexp.MustCompile(`(?i)(?:(?:парол[ьяе]?|password|passwd|pwd|secret|секрет|токен|token|api[_ -]?key|пин[- ]?код|pin[- ]?code|код\s+подтверждения|одноразовый\s+код|\botp\b|cvv2?|cvc2?)\s*[:=]\s*\S+|\b(?:cvv2?|cvc2?)\s+\d{3,4}\b|\b(?:otp|одноразовый\s+код|код\s+подтверждения)\s+\d{4,8}\b|sk-[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----)`)
 
 func sensitiveModelInputAllowed(text string, masked security.MaskResult) bool {
-	// This is conservative triage, not proof of anonymization. Unknown PII can
-	// remain; any external processing requires an explicit approved provider.
-	return os.Getenv("FLOWOPS_AI_ALLOW_SENSITIVE") == "true" || (masked.MaskedCount == 0 && !sensitiveTopic.MatchString(text))
+	// Raw credentials/secrets (passwords, OTP, CVV, API keys) are never sent to
+	// external models even if PII Shield ran.
+	if rawSecretPattern.MatchString(text) {
+		return false
+	}
+	// Already-masked PII placeholders ([PERSON_1], [PHONE_1], ...) are safe to
+	// send after MaskPII replaces the raw values; sensitive business topics still
+	// require explicit approval via FLOWOPS_AI_ALLOW_SENSITIVE.
+	return os.Getenv("FLOWOPS_AI_ALLOW_SENSITIVE") == "true" || !sensitiveTopic.MatchString(masked.MaskedText)
 }
 
 // ExternalModelInputAllowed checks original input before masking loses the

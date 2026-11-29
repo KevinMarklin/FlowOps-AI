@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -25,76 +26,109 @@ type answerFragment struct {
 // instructions. The final answer contains only exact server-owned source text.
 // attempted distinguishes a rejected model answer from unavailable generation.
 func (a *Analyzer) selectGroundedAnswer(ctx context.Context, raw string, doc *knowledge.Document) (*string, bool) {
+	answer, attempted, _ := a.selectGroundedAnswerWithSteps(ctx, raw, doc)
+	return answer, attempted
+}
+
+func (a *Analyzer) selectGroundedAnswerWithSteps(ctx context.Context, raw string, doc *knowledge.Document) (*string, bool, []RegulationStep) {
 	policy, err := a.aiPolicy(ctx)
 	if err != nil || policy.Mode == "manual" || policy.Mode == "assistant" || settings.Disabled(policy.Answers) {
-		return nil, true
+		return nil, true, nil
 	}
 	if a.answerGenerator == nil && (!providerAllowed("yandex") || strings.TrimSpace(os.Getenv("YANDEX_API_KEY")) == "") {
-		return nil, false
+		return nil, false, nil
 	}
 	masked := security.MaskPII(raw)
 	if !sensitiveModelInputAllowed(raw, masked) || policy.DenyPersonalData && masked.MaskedCount > 0 {
-		return nil, false
+		return nil, false, nil
 	}
 	fragments := answerFragments(doc.Content)
 	if len(fragments) == 0 {
-		return nil, true
+		return nil, true, nil
 	}
 	payload, err := json.Marshal(struct {
 		Request   string           `json:"request"`
 		SourceID  string           `json:"source_id"`
 		Fragments []answerFragment `json:"fragments"`
-	}{security.MaskPII(raw).MaskedText, "kb:" + doc.Filename, fragments})
+	}{masked.MaskedText, "kb:" + doc.Filename, fragments})
 	if err != nil {
-		return nil, true
+		return nil, true, nil
 	}
 	generator := a.answerGenerator
 	if generator == nil {
-		generator = a.GenerateStructured
+		// Untrusted requester input has already been checked and masked above;
+		// do not re-run sensitiveModelInputAllowed over trusted KB regulation text.
+		generator = a.callYandexStructured
 	}
 	response, used, err := generator(ctx, groundedAnswerPolicy, string(payload))
 	if err != nil {
-		return nil, used
+		return nil, used, nil
 	}
 	if !used {
-		return nil, false
+		return nil, false, nil
 	}
-	selected, err := validateSelectedFragments(response, fragments)
+	selected, selectedIDs, err := validateSelectedFragmentsWithIDs(response, fragments)
 	if err != nil || len(selected) == 0 {
-		return nil, true
+		return nil, true, buildRegulationSteps(raw, fragments, nil)
 	}
 	for _, step := range selected {
 		if repeatsFailedAction(raw, step) {
-			return nil, true
+			return nil, true, buildRegulationSteps(raw, fragments, nil)
 		}
 	}
+	steps := buildRegulationSteps(raw, fragments, selectedIDs)
 	answer := strings.Join(selected, "\n\n") + "\n\n" + prettySource(doc)
-	return &answer, true
+	return &answer, true, steps
+}
+
+func buildRegulationSteps(raw string, fragments []answerFragment, selectedIDs map[string]bool) []RegulationStep {
+	limit := len(fragments)
+	if limit > 12 {
+		limit = 12
+	}
+	steps := make([]RegulationStep, 0, limit)
+	for _, f := range fragments[:limit] {
+		step := RegulationStep{
+			ID:       f.ID,
+			Text:     f.Text,
+			Selected: selectedIDs[f.ID],
+		}
+		if !step.Selected && repeatsFailedAction(raw, f.Text) {
+			step.SkippedReason = "already_tried"
+		}
+		steps = append(steps, step)
+	}
+	return steps
 }
 
 func validateSelectedFragments(raw string, fragments []answerFragment) ([]string, error) {
+	selected, _, err := validateSelectedFragmentsWithIDs(raw, fragments)
+	return selected, err
+}
+
+func validateSelectedFragmentsWithIDs(raw string, fragments []answerFragment) ([]string, map[string]bool, error) {
 	if len(raw) > 12000 {
-		return nil, fmt.Errorf("oversized evidence selection")
+		return nil, nil, fmt.Errorf("oversized evidence selection")
 	}
 	keyDecoder := json.NewDecoder(strings.NewReader(raw))
 	opening, err := keyDecoder.Token()
 	if err != nil || opening != json.Delim('{') {
-		return nil, fmt.Errorf("selection must be an object")
+		return nil, nil, fmt.Errorf("selection must be an object")
 	}
 	keys := map[string]bool{}
 	for keyDecoder.More() {
 		token, err := keyDecoder.Token()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		key, ok := token.(string)
 		if !ok || keys[key] {
-			return nil, fmt.Errorf("duplicate selection key")
+			return nil, nil, fmt.Errorf("duplicate selection key")
 		}
 		keys[key] = true
 		var value json.RawMessage
 		if err = keyDecoder.Decode(&value); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	var response struct {
@@ -105,19 +139,19 @@ func validateSelectedFragments(raw string, fragments []answerFragment) ([]string
 	decoder := json.NewDecoder(strings.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&response); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if decoder.Decode(new(any)) != io.EOF {
-		return nil, fmt.Errorf("extra selection output")
+		return nil, nil, fmt.Errorf("extra selection output")
 	}
 	if response.Supported == nil || response.Handoff == nil || response.StepIDs == nil {
-		return nil, fmt.Errorf("incomplete evidence selection")
+		return nil, nil, fmt.Errorf("incomplete evidence selection")
 	}
 	if !*response.Supported || *response.Handoff {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if len(response.StepIDs) == 0 || len(response.StepIDs) > 4 {
-		return nil, fmt.Errorf("invalid evidence count")
+		return nil, nil, fmt.Errorf("invalid evidence count")
 	}
 	known := map[string]string{}
 	for _, fragment := range fragments {
@@ -128,46 +162,62 @@ func validateSelectedFragments(raw string, fragments []answerFragment) ([]string
 	for _, id := range response.StepIDs {
 		text, exists := known[id]
 		if !exists || seen[id] {
-			return nil, fmt.Errorf("unknown or duplicate evidence")
+			return nil, nil, fmt.Errorf("unknown or duplicate evidence")
 		}
 		seen[id] = true
 		result = append(result, text)
 	}
-	return result, nil
+	return result, seen, nil
 }
+
+var (
+	leadingListMarker  = regexp.MustCompile(`^\s*(?:[-*•]\s+|\d{1,2}[.)]\s+)`)
+	inlineNumberedItem = regexp.MustCompile(`([.!?;:])\s+\d{1,2}[.)]\s+`)
+	trailingOrphanNum  = regexp.MustCompile(`([.!?;:])\s+\d{1,2}[.)]\s*$`)
+)
 
 func answerFragments(content string) []answerFragment {
 	result := []answerFragment{}
-	for _, line := range strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "```") {
+	appendFragment := func(text string) {
+		text = trailingOrphanNum.ReplaceAllString(strings.TrimSpace(text), "$1")
+		text = strings.TrimSpace(leadingListMarker.ReplaceAllString(text, ""))
+		if len([]rune(text)) < 8 || len([]rune(text)) > 1400 || len(result) >= 40 {
+			return
+		}
+		result = append(result, answerFragment{fmt.Sprintf("s%d", len(result)+1), text})
+	}
+	for _, rawLine := range strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n") {
+		rawLine = strings.TrimSpace(rawLine)
+		if rawLine == "" || strings.HasPrefix(rawLine, "#") || strings.HasPrefix(rawLine, "```") {
 			continue
 		}
-		line = strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(line, "- "), "* "))
-		runes := []rune(line)
-		start := 0
-		appendFragment := func(text string) {
-			text = strings.TrimSpace(text)
-			if len([]rune(text)) < 8 || len([]rune(text)) > 1400 || len(result) >= 40 {
-				return
-			}
-			result = append(result, answerFragment{fmt.Sprintf("s%d", len(result)+1), text})
-		}
-		for i, r := range runes {
-			if r != '.' && r != '!' && r != '?' {
+		// Split inline numbered lists ("1. Шаг один. 2. Шаг два.") cleanly before
+		// sentence splitting so no orphan "2." / "3." tails remain.
+		splitLine := inlineNumberedItem.ReplaceAllString(rawLine, "$1\n")
+		for _, line := range strings.Split(splitLine, "\n") {
+			line = strings.TrimSpace(leadingListMarker.ReplaceAllString(strings.TrimSpace(line), ""))
+			line = trailingOrphanNum.ReplaceAllString(line, "$1")
+			if line == "" {
 				continue
 			}
-			j := i + 1
-			for j < len(runes) && unicode.IsSpace(runes[j]) {
-				j++
+			runes := []rune(line)
+			start := 0
+			for i, r := range runes {
+				if r != '.' && r != '!' && r != '?' {
+					continue
+				}
+				j := i + 1
+				for j < len(runes) && unicode.IsSpace(runes[j]) {
+					j++
+				}
+				if j > i+1 && j < len(runes) && unicode.IsUpper(runes[j]) {
+					appendFragment(string(runes[start : i+1]))
+					start = j
+				}
 			}
-			if j > i+1 && j < len(runes) && unicode.IsUpper(runes[j]) {
-				appendFragment(string(runes[start : i+1]))
-				start = j
+			if start < len(runes) {
+				appendFragment(string(runes[start:]))
 			}
-		}
-		if start < len(runes) {
-			appendFragment(string(runes[start:]))
 		}
 	}
 	return result

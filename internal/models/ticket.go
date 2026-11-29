@@ -1,6 +1,7 @@
 package models
 
 import (
+	"encoding/json"
 	"flowops-ai/internal/intake"
 	"time"
 )
@@ -29,6 +30,7 @@ type Ticket struct {
 	PIIMaskedTypes        []string        `json:"pii_masked_types"`
 	Status                string          `json:"status"`
 	CreatedAt             time.Time       `json:"created_at"`
+	AITrace               json.RawMessage `json:"ai_trace,omitempty"`
 }
 
 type TicketMessage struct {
@@ -62,6 +64,7 @@ type CreateTicketRequest struct {
 
 type IngestRequest struct {
 	BotMessageKeys      []string        `json:"-"`
+	ReplyToTicketID     int             `json:"-"`
 	Intake              *intake.Details `json:"intake,omitempty"`
 	IdempotencyKey      string          `json:"idempotency_key,omitempty"`
 	Channel             string          `json:"channel"`

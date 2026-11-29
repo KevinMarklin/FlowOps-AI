@@ -58,7 +58,7 @@ func (h *TicketsHandler) BotTicket(ctx context.Context, sender string, id int) (
 }
 
 func (h *TicketsHandler) BotFeedback(ctx context.Context, sender string, id int, resolved bool) (models.Ticket, error) {
-	if !validTelegramSender(sender) || id <= 0 {
+	if security.BotSenderChannel(sender) == "" || id <= 0 {
 		return models.Ticket{}, pgx.ErrNoRows
 	}
 	originalContext := ctx

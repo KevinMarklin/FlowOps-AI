@@ -13,8 +13,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -49,13 +51,18 @@ func IsOperatorAuthenticated(ctx context.Context) bool {
 func ProtectOperatorTenants(next http.Handler, db *pgxpool.Pool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
-		if r.Method == http.MethodPost && (path == "/api/v1/auth/login" || path == "/api/v1/auth/activate" || path == "/api/v1/auth/logout") {
+		if r.Method == http.MethodGet && (path == "/api/health" || path == "/api/v1/demo/accounts") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if r.Method == http.MethodPost && (path == "/api/v1/auth/login" || path == "/api/v1/auth/activate" || path == "/api/v1/auth/logout" || path == "/api/v1/demo/switch") {
 			next.ServeHTTP(w, r)
 			return
 		}
 		if !strings.HasPrefix(path, "/api/") || path == "/api/v1/workspaces" && r.Method == http.MethodPost ||
 			path == "/api/v1/widget/config" && r.Method == http.MethodOptions ||
-			path == "/api/v1/ingest" && (r.Method == http.MethodPost || r.Method == http.MethodOptions) {
+			path == "/api/v1/ingest" && (r.Method == http.MethodPost || r.Method == http.MethodOptions) ||
+			isTicketFeedbackPath(path) && r.Method == http.MethodOptions {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -104,15 +111,91 @@ func ProtectOperatorTenants(next http.Handler, db *pgxpool.Pool) http.Handler {
 			ingestError(w, 503, "Сервис авторизации недоступен")
 			return
 		}
-		var tenant string
-		hashText := hex.EncodeToString(hash[:])
-		if path != "/api/v1/widget/config" || r.Method != http.MethodGet || db.QueryRow(r.Context(), `SELECT tenant_id FROM api_keys WHERE key_hash=$1 AND scope='widget' AND allowed_origin=$2 AND is_active=TRUE`, hashText, r.Header.Get("Origin")).Scan(&tenant) != nil {
-			operatorUnauthorized(w)
+		// External ingest/widget API keys and FLOWOPS_INGEST_TOKEN on ticket feedback
+		// are validated downstream by ProtectIngestWithKeys.
+		if r.Method == http.MethodPost && isTicketFeedbackPath(path) {
+			next.ServeHTTP(w, r)
 			return
 		}
-		ctx := WithTenantID(r.Context(), tenant)
-		next.ServeHTTP(w, r.WithContext(ctx))
+		var tenant string
+		hashText := hex.EncodeToString(hash[:])
+		if path == "/api/v1/widget/config" && r.Method == http.MethodGet {
+			origin := strings.TrimSpace(r.Header.Get("Origin"))
+			if origin != "" {
+				if db.QueryRow(r.Context(), `SELECT tenant_id FROM api_keys WHERE key_hash=$1 AND scope='widget' AND allowed_origin=$2 AND is_active=TRUE`, hashText, origin).Scan(&tenant) == nil {
+					next.ServeHTTP(w, r.WithContext(WithTenantID(r.Context(), tenant)))
+					return
+				}
+			} else {
+				for _, candidate := range sameOriginWidgetCandidates(r) {
+					if db.QueryRow(r.Context(), `SELECT tenant_id FROM api_keys WHERE key_hash=$1 AND scope='widget' AND allowed_origin=$2 AND is_active=TRUE`, hashText, candidate).Scan(&tenant) == nil {
+						next.ServeHTTP(w, r.WithContext(WithTenantID(r.Context(), tenant)))
+						return
+					}
+				}
+			}
+		}
+		operatorUnauthorized(w)
 	})
+}
+
+func isTicketFeedbackPath(path string) bool {
+	if !strings.HasPrefix(path, "/api/tickets/") || !strings.HasSuffix(path, "/feedback") {
+		return false
+	}
+	parts := strings.Split(strings.TrimPrefix(path, "/api/tickets/"), "/")
+	if len(parts) != 2 || parts[1] != "feedback" {
+		return false
+	}
+	id, err := strconv.Atoi(parts[0])
+	return err == nil && id > 0
+}
+
+func canonicalHostOrigin(scheme, host string) string {
+	scheme = strings.ToLower(strings.TrimSpace(scheme))
+	host = strings.TrimSpace(host)
+	if (scheme != "http" && scheme != "https") || host == "" {
+		return ""
+	}
+	u, err := url.Parse(scheme + "://" + host)
+	if err != nil || u.Hostname() == "" || u.User != nil {
+		return ""
+	}
+	h := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if port != "" && !((scheme == "https" && port == "443") || (scheme == "http" && port == "80")) {
+		h = net.JoinHostPort(h, port)
+	} else if strings.Contains(h, ":") {
+		h = "[" + h + "]"
+	}
+	return scheme + "://" + h
+}
+
+func sameOriginWidgetCandidates(r *http.Request) []string {
+	if ref := strings.TrimSpace(r.Header.Get("Referer")); ref != "" {
+		parsed, err := url.Parse(ref)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || !strings.EqualFold(parsed.Host, r.Host) {
+			return nil
+		}
+		if origin := canonicalHostOrigin(parsed.Scheme, parsed.Host); origin != "" {
+			return []string{origin}
+		}
+		return nil
+	}
+	if strings.TrimSpace(r.Host) == "" {
+		return nil
+	}
+	schemes := []string{"http", "https"}
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		schemes = []string{"https", "http"}
+	}
+	candidates := make([]string, 0, 2)
+	for _, scheme := range schemes {
+		if origin := canonicalHostOrigin(scheme, r.Host); origin != "" {
+			candidates = append(candidates, origin)
+		}
+	}
+	return candidates
 }
 
 func operatorUnauthorized(w http.ResponseWriter) {
@@ -205,10 +288,7 @@ func (h *WorkspaceHandler) allowRegistration(ip string, now time.Time) bool {
 }
 
 func (h *WorkspaceHandler) Create(w http.ResponseWriter, r *http.Request) {
-	ip := r.RemoteAddr
-	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-		ip = host
-	}
+	ip := RequestClientIP(r)
 	if !h.allowRegistration(ip, time.Now()) {
 		w.Header().Set("Retry-After", "60")
 		http.Error(w, `{"error":"rate limit exceeded"}`, http.StatusTooManyRequests)
@@ -259,7 +339,15 @@ func (h *WorkspaceHandler) Create(w http.ResponseWriter, r *http.Request) {
 		ingestError(w, 500, "Не удалось подготовить шаблон")
 		return
 	}
-	if _, err = tx.Exec(r.Context(), `INSERT INTO app_settings(tenant_id,id,builder_config,widget_greeting) VALUES($1,TRUE,$2,$3)`, tenant, config, organization.Builder.StartTemplate); err != nil {
+	platformCfg := settings.DefaultPlatformConfig()
+	platformCfg.Name = strings.TrimSpace(input.Name)
+	platformCfg.AI.DailyLimit = 200
+	platformRaw, err := json.Marshal(platformCfg)
+	if err != nil {
+		ingestError(w, 500, "Не удалось подготовить настройки")
+		return
+	}
+	if _, err = tx.Exec(r.Context(), `INSERT INTO app_settings(tenant_id,id,builder_config,widget_greeting,platform_config) VALUES($1,TRUE,$2,$3,$4)`, tenant, config, organization.Builder.StartTemplate, platformRaw); err != nil {
 		http.Error(w, `{"error":"workspace initialization failed"}`, 500)
 		return
 	}
