@@ -17,6 +17,34 @@
 
   let svgCounter = 0;
 
+  const fallbackDepartments = {
+    Unassigned: 'Не назначен',
+    General: 'Общее',
+    IT: 'ДЦТ (IT)',
+    HR: 'УКО (HR)',
+    Accounting: 'УБУиО (Бухгалтерия)',
+    Facilities: 'АХО',
+    Academic: 'Учебный офис',
+    Records: 'Документооборот',
+    Approvals: 'Согласования',
+    Billing: 'Финансы и биллинг'
+  };
+
+  function departmentLabel(code, { short = false } = {}) {
+    const key = String(code ?? '').trim();
+    if (!key) return 'Общее';
+    const helper = api()?.departmentLabel;
+    if (typeof helper === 'function') return helper(key, { short });
+    const orgMap = api()?.departments?.();
+    const orgDesc = orgMap && orgMap[key];
+    const fallback = fallbackDepartments[key];
+    if (short) {
+      if (orgDesc && orgDesc.length <= 24) return orgDesc;
+      return fallback || orgDesc || key;
+    }
+    return orgDesc || fallback || key;
+  }
+
   /* ----------------------------------------------------------------------
    * 1. AI Decision Trace & PII Shield panel
    * -------------------------------------------------------------------- */
@@ -44,7 +72,9 @@
     const piiCount = Math.max(0, Number(trace.pii_masked_count) || 0);
     const piiTypes = Array.isArray(trace.pii_masked_types) ? trace.pii_masked_types.filter(Boolean) : [];
     const loggingDisabled = trace.data_logging_disabled !== false;
-    const grounded = Boolean(trace.grounded_mode);
+    const isHeuristic = String(trace.model || '').trim().toLowerCase() === 'heuristic';
+    const isGroundedAI = trace.grounded_mode === true && !isHeuristic;
+    const isFallback = !isGroundedAI && (isHeuristic || trace.grounded_mode === false);
     const latency = Number(trace.latency_ms);
     const latencyLabel = Number.isFinite(latency) && latency > 0
       ? (latency >= 1000 ? `${(latency / 1000).toFixed(2)} с` : `${Math.round(latency)} мс`)
@@ -56,7 +86,9 @@
 
     const renderStepItem = step => {
       if (step.selected) {
-        return `<li class="ai-step ai-step-selected"><div class="ai-step-head"><span class="ai-step-pill ai-step-pill-selected">выбрано ИИ → склеено сервером дословно</span>${step.id ? `<code class="ai-step-id">${esc(step.id)}</code>` : ''}</div><p>${esc(step.text || '')}</p></li>`;
+        const pillText = isGroundedAI ? 'выбрано ИИ → склеено сервером дословно' : 'Локальный регламент';
+        const pillClass = isGroundedAI ? 'ai-step-pill ai-step-pill-selected' : 'ai-step-pill ai-step-pill-fallback';
+        return `<li class="ai-step ai-step-selected"><div class="ai-step-head"><span class="${pillClass}">${pillText}</span>${step.id ? `<code class="ai-step-id">${esc(step.id)}</code>` : ''}</div><p>${esc(step.text || '')}</p></li>`;
       }
       if (step.skipped_reason) {
         const reason = step.skipped_reason === 'already_tried'
@@ -75,9 +107,15 @@
       ? `<div class="ai-masked-preview"><small>Текст, отправленный в модель после маскирования:</small><p>${highlightMaskedTokens(trace.masked_input_preview)}</p></div>`
       : '';
 
-    const evidenceBlock = (steps.length || grounded)
+    const evidenceBadge = isGroundedAI
+      ? '<span class="ai-grounded-badge">0% галлюцинаций · дословная склейка</span>'
+      : isFallback
+        ? '<span class="ai-grounded-badge ai-fallback-badge">Резервный режим (полный текст регламента)</span>'
+        : '';
+
+    const evidenceBlock = (steps.length || isGroundedAI || isFallback)
       ? `<section class="ai-trace-block">
-          <div class="ai-trace-block-head"><h4>Доказательная база регламента</h4>${grounded ? '<span class="ai-grounded-badge">0% галлюцинаций · дословная склейка</span>' : ''}</div>
+          <div class="ai-trace-block-head"><h4>Доказательная база регламента</h4>${evidenceBadge}</div>
           ${trace.source_title ? `<p class="ai-trace-source">Источник: <strong>${esc(trace.source_title)}</strong></p>` : ''}
           ${primarySteps.length ? `<ol class="ai-steps-list">${primarySteps.map(renderStepItem).join('')}</ol>` : ''}
           ${otherSteps.length ? `<details class="ai-steps-other"><summary>Остальные пункты регламента (${otherSteps.length})</summary><ol class="ai-steps-list">${otherSteps.map(renderStepItem).join('')}</ol></details>` : ''}
@@ -94,7 +132,11 @@
 
     const summaryBadges = [
       `<span class="ai-summary-chip ai-summary-shield">ПДн: ${piiCount}</span>`,
-      grounded ? '<span class="ai-summary-chip ai-summary-grounded">0% галлюцинаций</span>' : '',
+      isGroundedAI
+        ? '<span class="ai-summary-chip ai-summary-grounded">0% галлюцинаций</span>'
+        : isFallback
+          ? '<span class="ai-summary-chip ai-summary-fallback">Локальный регламент</span>'
+          : '',
       latencyLabel ? `<span class="ai-summary-chip">${esc(latencyLabel)}</span>` : ''
     ].filter(Boolean).join('');
 
@@ -165,10 +207,17 @@
     const workspace = demoConfig.workspaceName || 'Финансовый университет';
     panel.innerHTML = `<div class="demo-auth-head"><strong>Быстрый вход в демо: ${esc(workspace)}</strong><small>Переключение персоны в 1 клик без ввода пароля</small></div><div class="demo-auth-buttons">${demoConfig.accounts.map(account => `<button type="button" class="demo-auth-btn" data-demo-email="${esc(account.email)}" data-demo-label="${esc(demoAccountLabel(account))}"><b>${esc(demoAccountLabel(account))}</b><span>${esc(account.name || account.email)}</span></button>`).join('')}</div>`;
     panel.hidden = false;
+    if (!demoSwitching) {
+      panel.querySelectorAll('[data-demo-email]').forEach(button => { button.disabled = false; });
+    }
   }
 
   function syncDemoSwitcher(user = api()?.currentUser?.()) {
     const bar = $('#demo-role-switcher');
+    if (!user) {
+      demoSwitching = false;
+      document.querySelectorAll('[data-demo-email]').forEach(button => { button.disabled = false; });
+    }
     if (!bar) return;
     if (!demoConfig?.accounts?.length || !user) {
       bar.hidden = true;
@@ -181,6 +230,9 @@
       return `<button type="button" class="demo-role-pill${isCurrent ? ' active' : ''}" data-demo-email="${esc(account.email)}" data-demo-label="${esc(demoAccountLabel(account))}" aria-pressed="${isCurrent ? 'true' : 'false'}" title="${esc(account.name ? `${account.name} (${account.email})` : account.email)}">${esc(demoAccountLabel(account))}</button>`;
     }).join('')}`;
     bar.hidden = false;
+    if (!demoSwitching) {
+      bar.querySelectorAll('[data-demo-email]').forEach(button => { button.disabled = false; });
+    }
   }
 
   async function switchDemoAccount(email, label = '') {
@@ -204,6 +256,7 @@
       if (api()?.switchDemoSession) {
         await api().switchDemoSession(result.user || null);
       }
+      demoSwitching = false;
       syncDemoSwitcher(result.user || api()?.currentUser?.());
       api()?.notify?.(`Вы вошли как ${label || result.user?.display_name || email}`);
       return true;
@@ -212,6 +265,7 @@
       return false;
     } finally {
       demoSwitching = false;
+      buttons.forEach(button => { button.disabled = false; });
       document.querySelectorAll('[data-demo-email]').forEach(button => { button.disabled = false; });
     }
   }
@@ -301,6 +355,40 @@
     return str.length > max ? `${str.slice(0, max - 1)}…` : str;
   }
 
+  function wrapLabel(text, maxChars = 22, maxLines = 2) {
+    const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+    if (!words.length) return [''];
+    const lines = [];
+    let current = '';
+    for (let i = 0; i < words.length; i++) {
+      const word = words[i];
+      const candidate = current ? `${current} ${word}` : word;
+      if (candidate.length <= maxChars) {
+        current = candidate;
+      } else if (!current) {
+        if (lines.length === maxLines - 1) {
+          lines.push(truncateLabel(word, maxChars));
+          current = '';
+          break;
+        }
+        lines.push(word.slice(0, maxChars));
+        current = word.slice(maxChars);
+      } else if (lines.length === maxLines - 1) {
+        const rest = [current, ...words.slice(i)].join(' ');
+        lines.push(truncateLabel(rest, maxChars));
+        current = '';
+        break;
+      } else {
+        lines.push(current);
+        current = word;
+      }
+    }
+    if (current && lines.length < maxLines) {
+      lines.push(truncateLabel(current, maxChars));
+    }
+    return lines.length ? lines : [''];
+  }
+
   function renderWorkflowDAG(nodes, stepStates = null) {
     const list = Array.isArray(nodes) ? nodes.filter(n => n && n.id) : [];
     if (!list.length) return '';
@@ -332,20 +420,21 @@
       if (!columns[col]) columns[col] = [];
       columns[col].push(node);
     }
+    const compactCols = columns.filter(col => Array.isArray(col) && col.length);
+    const orderedNodes = compactCols.flat();
 
-    const nodeW = 166;
-    const nodeH = 56;
-    const colGap = 52;
+    const nodeW = 196;
+    const nodeH = 70;
+    const colGap = 48;
     const rowGap = 18;
-    const padX = 16;
-    const padY = 16;
-    const maxRows = Math.max(1, ...columns.map(col => (col ? col.length : 0)));
+    const padX = 24;
+    const padY = 20;
+    const maxRows = Math.max(1, ...compactCols.map(col => col.length));
     const totalH = padY * 2 + maxRows * nodeH + Math.max(0, maxRows - 1) * rowGap;
-    const totalW = padX * 2 + columns.length * nodeW + Math.max(0, columns.length - 1) * colGap;
+    const totalW = padX * 2 + compactCols.length * nodeW + Math.max(0, compactCols.length - 1) * colGap;
 
     const coords = new Map();
-    columns.forEach((colNodes, colIndex) => {
-      if (!colNodes) return;
+    compactCols.forEach((colNodes, colIndex) => {
       const colH = colNodes.length * nodeH + Math.max(0, colNodes.length - 1) * rowGap;
       const offsetY = (totalH - colH) / 2;
       colNodes.forEach((node, rowIndex) => {
@@ -363,7 +452,7 @@
     };
 
     const edgesSVG = [];
-    for (const node of list) {
+    for (const node of orderedNodes) {
       const dst = coords.get(node.id);
       if (!dst) continue;
       const preds = (Array.isArray(node.after) ? node.after : []).filter(pred => coords.has(pred) && pred !== node.id);
@@ -373,7 +462,7 @@
         const y1 = src.y + nodeH / 2;
         const x2 = dst.x;
         const y2 = dst.y + nodeH / 2;
-        const dx = Math.max(24, Math.abs(x2 - x1) * 0.45);
+        const dx = Math.max(22, Math.abs(x2 - x1) * 0.45);
         const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2 - 2} ${y2}`;
         const predState = stateLookup(predId);
         const edgeClass = predState ? `dag-edge dag-edge-${workflowStateBucket(predState.state)}` : 'dag-edge';
@@ -381,31 +470,36 @@
       }
     }
 
-    const nodesSVG = list.map(node => {
+    const nodesSVG = orderedNodes.map(node => {
       const pos = coords.get(node.id);
       const stepInfo = stateLookup(node.id);
       const bucket = stepInfo ? workflowStateBucket(stepInfo.state) : (node.kind === 'start' || node.kind === 'end' ? 'terminal' : 'design');
       const titleText = node.title || workflowKindLabels[node.kind] || node.id;
+      const titleLines = wrapLabel(titleText, 22, 2);
       const subText = stepInfo
         ? `${workflowStateLabels[stepInfo.state] || stepInfo.state}${stepInfo.error ? ' · ошибка' : ''}`
         : `${workflowKindLabels[node.kind] || node.kind || 'Шаг'} · ${node.id}`;
       const tooltip = `${titleText} (${node.id})${stepInfo ? ` — ${workflowStateLabels[stepInfo.state] || stepInfo.state}${stepInfo.error ? ': ' + stepInfo.error : ''}` : ''}`;
+      const titleMarkup = titleLines.length > 1
+        ? `<text class="dag-node-title" x="15" y="23">${esc(titleLines[0])}</text><text class="dag-node-title" x="15" y="38">${esc(titleLines[1])}</text>`
+        : `<text class="dag-node-title" x="15" y="28">${esc(titleLines[0])}</text>`;
+      const subY = titleLines.length > 1 ? 56 : 50;
       return `<g class="dag-node dag-node-${bucket}" transform="translate(${pos.x},${pos.y})">
         <title>${esc(tooltip)}</title>
         <rect class="dag-node-box" width="${nodeW}" height="${nodeH}" rx="10" ry="10" />
         <rect class="dag-node-accent" width="5" height="${nodeH}" rx="3" ry="3" />
-        <text class="dag-node-title" x="15" y="23">${esc(truncateLabel(titleText, 20))}</text>
-        <text class="dag-node-sub" x="15" y="42">${esc(truncateLabel(subText, 24))}</text>
+        ${titleMarkup}
+        <text class="dag-node-sub" x="15" y="${subY}">${esc(truncateLabel(subText, 27))}</text>
       </g>`;
     }).join('');
 
     const legend = stepStates
       ? `<div class="dag-legend" aria-hidden="true"><span><i class="dag-dot dag-dot-done"></i>Выполнен</span><span><i class="dag-dot dag-dot-active"></i>В работе / ожидание</span><span><i class="dag-dot dag-dot-pending"></i>Ожидает</span><span><i class="dag-dot dag-dot-failed"></i>Ошибка</span></div>`
-      : `<div class="dag-legend" aria-hidden="true"><span>Параллельные ветви показаны в одном столбце · шагов: ${list.length}</span></div>`;
+      : `<div class="dag-legend" aria-hidden="true"><span>Параллельные ветви показаны в одном столбце · шагов: ${orderedNodes.length}</span></div>`;
 
     return `<div class="dag-wrap">
-      <div class="dag-scroll">
-        <svg class="dag-svg" viewBox="0 0 ${totalW} ${totalH}" width="${totalW}" height="${totalH}" role="img" aria-label="Схема бизнес-процесса из ${list.length} шагов">
+      <div class="dag-scroll workflow-dag-scroll">
+        <svg class="dag-svg" viewBox="0 0 ${totalW} ${totalH}" width="${totalW}" height="${totalH}" style="width:100%;height:auto;max-width:${totalW}px;display:block" role="img" aria-label="Схема бизнес-процесса из ${orderedNodes.length} шагов">
           <defs>
             <marker id="${markerId}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
               <path d="M 0 1 L 10 5 L 0 9 z" class="dag-arrow-head" />
@@ -430,7 +524,17 @@
     const edgeStats = new Map();
 
     const ensureNode = name => {
-      if (!nodeStats.has(name)) nodeStats.set(name, { name, total: 0, posSum: 0, posCount: 0, hasLoop: false });
+      if (!nodeStats.has(name)) {
+        nodeStats.set(name, {
+          name,
+          total: 0,
+          startTickets: 0,
+          firstPosSum: 0,
+          firstPosWeight: 0,
+          hasLoop: false,
+          hasEdge: false
+        });
+      }
       return nodeStats.get(name);
     };
 
@@ -440,9 +544,12 @@
       const seenInRoute = new Set();
       parts.forEach((name, idx) => {
         const info = ensureNode(name);
-        info.total += weight;
-        info.posSum += idx;
-        info.posCount += 1;
+        if (!seenInRoute.has(name)) {
+          info.total += weight;
+          info.firstPosSum += idx * weight;
+          info.firstPosWeight += weight;
+          if (idx === 0) info.startTickets += weight;
+        }
         if (idx > 0) {
           const from = parts[idx - 1];
           const to = name;
@@ -451,6 +558,8 @@
           if (!edgeStats.has(key)) edgeStats.set(key, { from, to, count: 0, loopCount: 0 });
           const edge = edgeStats.get(key);
           edge.count += weight;
+          ensureNode(from).hasEdge = true;
+          ensureNode(to).hasEdge = true;
           if (isBackEdge) {
             edge.loopCount += weight;
             ensureNode(to).hasLoop = true;
@@ -461,26 +570,23 @@
       });
     }
 
-    // Also flag mutual ping-pong transitions if the reverse edge exists with loops
-    const nodesSorted = [...nodeStats.values()].sort((a, b) => (a.posSum / a.posCount) - (b.posSum / b.posCount) || b.total - a.total);
-    const rankOf = new Map(nodesSorted.map((node, index) => [node.name, index]));
-    for (const edge of edgeStats.values()) {
-      if (rankOf.get(edge.to) <= rankOf.get(edge.from) && edge.loopCount === 0) {
-        const reverse = edgeStats.get(`${edge.to}\u0000${edge.from}`);
-        if (reverse) {
-          edge.loopCount = edge.count;
-          ensureNode(edge.to).hasLoop = true;
-          ensureNode(edge.from).hasLoop = true;
-        }
-      }
-    }
+    // Topological rank ordering: connected nodes first, then weighted first appearance (start nodes leftmost), then start volume.
+    const nodesSorted = [...nodeStats.values()].sort((a, b) => {
+      if (a.hasEdge !== b.hasEdge) return a.hasEdge ? -1 : 1;
+      const avgA = a.firstPosSum / Math.max(1, a.firstPosWeight);
+      const avgB = b.firstPosSum / Math.max(1, b.firstPosWeight);
+      if (Math.abs(avgA - avgB) > 1e-6) return avgA - avgB;
+      if (b.startTickets !== a.startTickets) return b.startTickets - a.startTickets;
+      if (b.total !== a.total) return b.total - a.total;
+      return a.name.localeCompare(b.name);
+    });
 
-    const nodeW = 148;
-    const nodeH = 52;
+    const nodeW = 166;
+    const nodeH = 56;
     const colGap = 58;
-    const padX = 20;
-    const topArcSpace = 58;
-    const bottomArcSpace = 52;
+    const padX = 24;
+    const topArcSpace = 62;
+    const bottomArcSpace = 58;
     const totalW = padX * 2 + nodesSorted.length * nodeW + Math.max(0, nodesSorted.length - 1) * colGap;
     const totalH = topArcSpace + nodeH + bottomArcSpace;
     const baseY = topArcSpace;
@@ -500,13 +606,15 @@
       const src = coords.get(edge.from);
       const dst = coords.get(edge.to);
       if (!src || !dst) return '';
+      const fromLabel = departmentLabel(edge.from, { short: true });
+      const toLabel = departmentLabel(edge.to, { short: true });
       const isLoop = edge.loopCount > 0;
       const strokeW = (1.6 + (edge.count / maxEdgeCount) * 3.2).toFixed(1);
       if (edge.from === edge.to) {
         const cx = src.x + nodeW / 2;
         const y = src.y;
         const d = `M ${cx - 18} ${y} C ${cx - 32} ${y - 42}, ${cx + 32} ${y - 42}, ${cx + 18} ${y - 2}`;
-        return `<g class="pm-edge pm-edge-loop"><path d="${d}" fill="none" stroke-width="${strokeW}" marker-end="url(#${loopMarker})" /><text class="pm-edge-label pm-edge-label-loop" x="${cx}" y="${y - 34}" text-anchor="middle">↻ ${edge.count}</text></g>`;
+        return `<g class="pm-edge pm-edge-loop"><title>${esc(fromLabel)} → ${esc(toLabel)}: ${edge.loopCount} возвратов</title><path d="${d}" fill="none" stroke-width="${strokeW}" marker-end="url(#${loopMarker})" /><text class="pm-edge-label pm-edge-label-loop" x="${cx}" y="${y - 34}" text-anchor="middle">↻ ${edge.loopCount}</text></g>`;
       }
       if (isLoop) {
         loopIdx++;
@@ -515,18 +623,18 @@
         const x2 = dst.x + nodeW / 2;
         const y2 = dst.y + nodeH;
         const span = Math.abs(src.index - dst.index);
-        const drop = 26 + Math.min(22, span * 10) + (loopIdx % 2) * 8;
+        const drop = 28 + Math.min(22, span * 10) + (loopIdx % 2) * 8;
         const midX = (x1 + x2) / 2;
         const d = `M ${x1} ${y1} Q ${midX} ${y1 + drop}, ${x2} ${y2 + 2}`;
         const labelY = y1 + drop * 0.56 + 10;
-        return `<g class="pm-edge pm-edge-loop"><title>${esc(edge.from)} → ${esc(edge.to)}: ${edge.count} переходов (циклический возврат)</title><path d="${d}" fill="none" stroke-width="${strokeW}" stroke-dasharray="5 3" marker-end="url(#${loopMarker})" /><rect class="pm-badge-bg pm-badge-loop" x="${midX - 20}" y="${labelY - 12}" width="40" height="17" rx="8" /><text class="pm-edge-label pm-edge-label-loop" x="${midX}" y="${labelY}" text-anchor="middle">↻ ${edge.count}</text></g>`;
+        return `<g class="pm-edge pm-edge-loop"><title>${esc(fromLabel)} → ${esc(toLabel)}: ${edge.loopCount} циклических возвратов</title><path d="${d}" fill="none" stroke-width="${strokeW}" stroke-dasharray="5 3" marker-end="url(#${loopMarker})" /><rect class="pm-badge-bg pm-badge-loop" x="${midX - 20}" y="${labelY - 12}" width="40" height="17" rx="8" /><text class="pm-edge-label pm-edge-label-loop" x="${midX}" y="${labelY}" text-anchor="middle">↻ ${edge.loopCount}</text></g>`;
       }
       if (dst.index === src.index + 1) {
         const x1 = src.x + nodeW;
         const y1 = src.y + nodeH / 2;
         const x2 = dst.x;
         const midX = (x1 + x2) / 2;
-        return `<g class="pm-edge pm-edge-forward"><title>${esc(edge.from)} → ${esc(edge.to)}: ${edge.count} переходов</title><path d="M ${x1} ${y1} L ${x2 - 2} ${y1}" fill="none" stroke-width="${strokeW}" marker-end="url(#${fwdMarker})" /><rect class="pm-badge-bg" x="${midX - 15}" y="${y1 - 21}" width="30" height="16" rx="8" /><text class="pm-edge-label" x="${midX}" y="${y1 - 9}" text-anchor="middle">${edge.count}</text></g>`;
+        return `<g class="pm-edge pm-edge-forward"><title>${esc(fromLabel)} → ${esc(toLabel)}: ${edge.count} переходов</title><path d="M ${x1} ${y1} L ${x2 - 2} ${y1}" fill="none" stroke-width="${strokeW}" marker-end="url(#${fwdMarker})" /><rect class="pm-badge-bg" x="${midX - 15}" y="${y1 - 21}" width="30" height="16" rx="8" /><text class="pm-edge-label" x="${midX}" y="${y1 - 9}" text-anchor="middle">${edge.count}</text></g>`;
       }
       forwardIdx++;
       const x1 = src.x + nodeW / 2;
@@ -537,21 +645,23 @@
       const midX = (x1 + x2) / 2;
       const d = `M ${x1} ${y1} Q ${midX} ${y1 - lift}, ${x2} ${y2 - 2}`;
       const labelY = y1 - lift * 0.52 - 4;
-      return `<g class="pm-edge pm-edge-forward"><title>${esc(edge.from)} → ${esc(edge.to)}: ${edge.count} переходов</title><path d="${d}" fill="none" stroke-width="${strokeW}" marker-end="url(#${fwdMarker})" /><rect class="pm-badge-bg" x="${midX - 15}" y="${labelY - 11}" width="30" height="16" rx="8" /><text class="pm-edge-label" x="${midX}" y="${labelY + 1}" text-anchor="middle">${edge.count}</text></g>`;
+      return `<g class="pm-edge pm-edge-forward"><title>${esc(fromLabel)} → ${esc(toLabel)}: ${edge.count} переходов</title><path d="${d}" fill="none" stroke-width="${strokeW}" marker-end="url(#${fwdMarker})" /><rect class="pm-badge-bg" x="${midX - 15}" y="${labelY - 11}" width="30" height="16" rx="8" /><text class="pm-edge-label" x="${midX}" y="${labelY + 1}" text-anchor="middle">${edge.count}</text></g>`;
     }).join('');
 
     const nodesSVG = nodesSorted.map(node => {
       const pos = coords.get(node.name);
-      return `<g class="dag-node ${node.hasLoop ? 'dag-node-failed' : 'dag-node-design'}" transform="translate(${pos.x},${pos.y})">
-        <title>${esc(node.name)}: ${node.total} обращений${node.hasLoop ? ' (участвует в циклических возвратах)' : ''}</title>
+      const shortLabel = departmentLabel(node.name, { short: true });
+      const fullLabel = departmentLabel(node.name, { short: false });
+      return `<g class="dag-node ${node.hasLoop ? 'dag-node-failed' : 'dag-node-design'}" data-node-code="${esc(node.name)}" transform="translate(${pos.x},${pos.y})">
+        <title>${esc(fullLabel)}: ${node.total} обращений${node.hasLoop ? ' (участвует в циклических возвратах)' : ''}</title>
         <rect class="dag-node-box" width="${nodeW}" height="${nodeH}" rx="10" ry="10" />
         <rect class="dag-node-accent" width="5" height="${nodeH}" rx="3" ry="3" />
-        <text class="dag-node-title" x="14" y="22">${esc(truncateLabel(node.name, 17))}</text>
-        <text class="dag-node-sub" x="14" y="40">${node.total} обращ.${node.hasLoop ? ' · петля' : ''}</text>
+        <text class="dag-node-title" x="14" y="24">${esc(truncateLabel(shortLabel, 19))}</text>
+        <text class="dag-node-sub" x="14" y="42">${node.total} обращ.${node.hasLoop ? ' · петля' : ''}</text>
       </g>`;
     }).join('');
 
-    const loopEdgesTotal = [...edgeStats.values()].reduce((sum, e) => sum + (e.loopCount > 0 ? e.count : 0), 0);
+    const loopEdgesTotal = [...edgeStats.values()].reduce((sum, e) => sum + e.loopCount, 0);
 
     return `<section class="panel builder-block process-map-card">
       <div class="process-map-head">
@@ -559,8 +669,8 @@
         ${loopEdgesTotal > 0 ? `<span class="process-loop-alert">Циклических возвратов: ${loopEdgesTotal}</span>` : '<span class="process-ok-badge">Циклических возвратов не обнаружено</span>'}
       </div>
       <div class="dag-wrap">
-        <div class="dag-scroll">
-          <svg class="dag-svg process-map-svg" viewBox="0 0 ${totalW} ${totalH}" width="${totalW}" height="${totalH}" role="img" aria-label="Карта переходов между подразделениями: ${nodesSorted.length} узлов, циклических возвратов: ${loopEdgesTotal}">
+        <div class="dag-scroll workflow-dag-scroll">
+          <svg class="dag-svg process-map-svg" viewBox="0 0 ${totalW} ${totalH}" width="${totalW}" height="${totalH}" style="width:100%;height:auto;max-width:${totalW}px;display:block" role="img" aria-label="Карта переходов между подразделениями: ${nodesSorted.length} узлов, циклических возвратов: ${loopEdgesTotal}">
             <defs>
               <marker id="${fwdMarker}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                 <path d="M 0 1 L 10 5 L 0 9 z" class="pm-arrow-fwd" />
@@ -595,7 +705,7 @@
 
     const activeHours = Number(report?.metrics?.active_hours?.value);
     const activeN = Number(report?.metrics?.active_hours?.sample_size);
-    const baselineMin = Number(report?.economics?.baseline_minutes);
+    const baselineMin = Number(report?.economic_assumptions?.baseline_minutes ?? report?.economics?.baseline_minutes);
 
     let handlingMinutes = 10;
     let handlingSource = 'ориентир 10 мин/обращение';
