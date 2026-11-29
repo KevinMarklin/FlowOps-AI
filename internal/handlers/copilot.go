@@ -6,6 +6,7 @@ import (
 	"flowops-ai/internal/analyzer"
 	"flowops-ai/internal/security"
 	"flowops-ai/internal/settings"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -219,12 +220,30 @@ func (h *TicketsHandler) Copilot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 503, "Copilot ИИ недоступен. Источники остаются доступны для ручной работы")
 		return
 	}
-	output, parseErr := decodeCopilotDraft(answer)
+	output, salvaged, parseErr := decodeCopilotDraftResilient(answer, input.Action)
 	if parseErr != nil || len([]rune(output.Summary)) > 5000 || len([]rune(output.Reply)) > 6000 {
+		h.logCopilotWarn("copilot LLM response decode failed",
+			"action", input.Action,
+			"ticket_id", id,
+			"error", security.SafeLogError(parseErr),
+			"summary_len", len([]rune(output.Summary)),
+			"reply_len", len([]rune(output.Reply)),
+			"preview_len", len(answer),
+			"preview", safeLogPreview(answer, 240),
+		)
 		writeError(w, 502, "Некорректный ответ Copilot")
 		return
 	}
 	qualityWarnings := []string{}
+	if salvaged {
+		h.logCopilotWarn("copilot LLM response decode failed; salvaged plain text",
+			"action", input.Action,
+			"ticket_id", id,
+			"preview_len", len(answer),
+			"preview", safeLogPreview(answer, 240),
+		)
+		qualityWarnings = append(qualityWarnings, "Ответ модели получен без строгой JSON-разметки и сохранён как сводка; проверьте результат вручную.")
+	}
 	output.WorkflowID = normalizeCopilotWorkflowID(output.WorkflowID)
 	if input.Action != "workflow" {
 		output.WorkflowID = ""
@@ -239,26 +258,64 @@ func (h *TicketsHandler) Copilot(w http.ResponseWriter, r *http.Request) {
 			qualityWarnings = append(qualityWarnings, "Предложенный моделью процесс не найден среди активных процессов организации; выберите процесс вручную.")
 		}
 	}
+	if input.Action == "workflow" && output.WorkflowID == "" && strings.TrimSpace(output.Summary) == "" {
+		output.Summary = "Подходящий автоматический бизнес-процесс среди активных процессов организации не найден."
+	}
 	known := map[string]bool{}
 	for _, source := range contextData.Sources {
 		known[source.ID] = true
 	}
-	for _, id := range output.SourceIDs {
-		if !known[id] {
-			writeError(w, 502, "Copilot сослался на неподтверждённый источник")
-			return
+	normalizedSources := make([]string, 0, len(output.SourceIDs))
+	seenSources := map[string]bool{}
+	for _, rawSourceID := range output.SourceIDs {
+		sid := strings.TrimSpace(rawSourceID)
+		switch strings.ToLower(sid) {
+		case "", "null", "none", "нет", "n/a", "-":
+			continue
 		}
-	}
-	if output.Department != "" {
-		found := false
-		for _, name := range names {
-			if name == output.Department {
-				found = true
+		if !known[sid] {
+			if known["ticket:"+sid] {
+				sid = "ticket:" + sid
+			} else if known["kb:"+sid] {
+				sid = "kb:" + sid
+			} else {
+				h.logCopilotWarn("copilot referenced unknown source",
+					"action", input.Action,
+					"ticket_id", id,
+					"source_id", safeLogPreview(sid, 80),
+				)
+				writeError(w, 502, "Copilot сослался на неподтверждённый источник")
+				return
 			}
 		}
-		if !found {
-			writeError(w, 502, "Предложен неизвестный отдел")
-			return
+		if !seenSources[sid] {
+			seenSources[sid] = true
+			normalizedSources = append(normalizedSources, sid)
+		}
+	}
+	output.SourceIDs = normalizedSources
+	if output.Department != "" {
+		resolvedDept := resolveDepartmentCode(output.Department, config.Departments, "")
+		if resolvedDept != "" {
+			output.Department = resolvedDept
+		} else {
+			lowerDept := strings.ToLower(strings.TrimSpace(output.Department))
+			switch lowerDept {
+			case "null", "none", "нет", "n/a", "-", "пусто", "unassigned", "не назначен":
+				output.Department = ""
+			default:
+				if input.Action == "routing" {
+					h.logCopilotWarn("copilot proposed unknown department on routing",
+						"action", input.Action,
+						"ticket_id", id,
+						"department", safeLogPreview(output.Department, 80),
+					)
+					writeError(w, 502, "Предложен неизвестный отдел")
+					return
+				}
+				output.Department = ""
+				qualityWarnings = append(qualityWarnings, "Модель указала неподтверждённое название отдела; поле отдела очищено для ручной проверки.")
+			}
 		}
 	}
 	// A source about another department can explain historical context, but
@@ -337,106 +394,91 @@ type copilotDraft struct {
 	SourceIDs  []string `json:"source_ids"`
 }
 
-func extractJSONObject(raw string) string {
-	s := strings.TrimSpace(raw)
-	if strings.HasPrefix(s, "```") {
-		rest := strings.TrimPrefix(s, "```")
-		if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
-			lang := strings.TrimSpace(rest[:nl])
-			if lang == "" || strings.EqualFold(lang, "json") {
-				rest = rest[nl+1:]
-				if end := strings.LastIndex(rest, "```"); end >= 0 {
-					s = strings.TrimSpace(rest[:end])
-				}
-			}
-		} else {
-			s = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(s, "```json"), "```"))
-			s = strings.TrimSpace(strings.TrimPrefix(s, "```"))
-		}
+func (h *TicketsHandler) logCopilotWarn(msg string, args ...any) {
+	if h.logger != nil {
+		h.logger.Warn(msg, args...)
+		return
 	}
-	if json.Valid([]byte(s)) && strings.HasPrefix(s, "{") {
-		return s
-	}
-	if start := strings.IndexByte(s, '{'); start >= 0 {
-		if end := strings.LastIndexByte(s, '}'); end > start {
-			candidate := strings.TrimSpace(s[start : end+1])
-			if json.Valid([]byte(candidate)) {
-				return candidate
-			}
-		}
-	}
-	return s
-}
-
-func decodeOptionalString(raw json.RawMessage) (string, error) {
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" || trimmed == "null" {
-		return "", nil
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err != nil {
-		return "", err
-	}
-	return s, nil
-}
-
-func decodeOptionalStringList(raw json.RawMessage) ([]string, error) {
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" || trimmed == "null" {
-		return []string{}, nil
-	}
-	var list []string
-	if err := json.Unmarshal(raw, &list); err == nil {
-		if list == nil {
-			return []string{}, nil
-		}
-		return list, nil
-	}
-	var single string
-	if err := json.Unmarshal(raw, &single); err == nil {
-		single = strings.TrimSpace(single)
-		if single == "" {
-			return []string{}, nil
-		}
-		return []string{single}, nil
-	}
-	return nil, errDialogueInput
+	slog.Warn(msg, args...)
 }
 
 func decodeCopilotDraft(answer string) (copilotDraft, error) {
+	out, _, err := decodeCopilotDraftResilient(answer, "")
+	return out, err
+}
+
+func decodeCopilotDraftResilient(answer, action string) (copilotDraft, bool, error) {
 	cleaned := extractJSONObject(answer)
-	var raw struct {
-		WorkflowID json.RawMessage `json:"workflow_id"`
-		Summary    json.RawMessage `json:"summary"`
-		Reply      json.RawMessage `json:"reply"`
-		Questions  json.RawMessage `json:"questions"`
-		Department json.RawMessage `json:"department"`
-		SourceIDs  json.RawMessage `json:"source_ids"`
+	var rawMap map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(cleaned), &rawMap); err != nil {
+		salvaged := salvageCopilotProse(answer)
+		if salvaged != "" {
+			return copilotDraft{
+				Summary:   salvaged,
+				Questions: []string{},
+				SourceIDs: []string{},
+			}, true, nil
+		}
+		return copilotDraft{}, false, err
 	}
-	if err := json.Unmarshal([]byte(cleaned), &raw); err != nil {
-		return copilotDraft{}, err
-	}
+	fields := lowercaseJSONMap(rawMap)
 	var out copilotDraft
-	var err error
-	if out.WorkflowID, err = decodeOptionalString(raw.WorkflowID); err != nil {
-		return copilotDraft{}, err
+	if v, ok := firstJSONField(fields, "workflow_id", "recommended_workflow", "recommended_workflow_id", "workflow", "process_id"); ok {
+		out.WorkflowID = decodeFlexibleString(v)
 	}
-	if out.Summary, err = decodeOptionalString(raw.Summary); err != nil {
-		return copilotDraft{}, err
+	if v, ok := firstJSONField(fields, "summary", "workflow_reason", "reason", "explanation", "comment", "analysis", "note"); ok {
+		out.Summary = decodeFlexibleString(v)
 	}
-	if out.Reply, err = decodeOptionalString(raw.Reply); err != nil {
-		return copilotDraft{}, err
+	if v, ok := firstJSONField(fields, "reply", "reply_draft", "draft", "response", "answer", "message"); ok {
+		out.Reply = decodeFlexibleString(v)
 	}
-	if out.Department, err = decodeOptionalString(raw.Department); err != nil {
-		return copilotDraft{}, err
+	if out.Summary == "" {
+		if v, ok := firstJSONField(fields, "workflow_reason", "reason", "explanation"); ok {
+			out.Summary = decodeFlexibleString(v)
+		} else if action != "reply" && out.Reply != "" {
+			out.Summary = out.Reply
+		}
 	}
-	if out.Questions, err = decodeOptionalStringList(raw.Questions); err != nil {
-		return copilotDraft{}, err
+	if v, ok := firstJSONField(fields, "department", "recommended_department", "department_code", "dept"); ok {
+		out.Department = decodeFlexibleString(v)
 	}
-	if out.SourceIDs, err = decodeOptionalStringList(raw.SourceIDs); err != nil {
-		return copilotDraft{}, err
+	if v, ok := firstJSONField(fields, "questions", "clarifying_questions", "clarification_questions"); ok {
+		out.Questions = decodeFlexibleStringList(v)
+	} else {
+		out.Questions = []string{}
 	}
-	return out, nil
+	if v, ok := firstJSONField(fields, "source_ids", "sources", "citations"); ok {
+		out.SourceIDs = decodeFlexibleStringList(v)
+	} else {
+		out.SourceIDs = []string{}
+	}
+	return out, false, nil
+}
+
+var salvageSummaryFieldPattern = regexp.MustCompile(`"(?:summary|workflow_reason|reason|reply|reply_draft)"\s*:\s*"([^"\r\n]{8,})"`)
+
+func salvageCopilotProse(raw string) string {
+	text := stripMarkdownFence(raw)
+	text = strings.TrimSpace(text)
+	if text == "" || copilotLeakedBracket.MatchString(text) {
+		return ""
+	}
+	if strings.HasPrefix(text, "{") {
+		if m := salvageSummaryFieldPattern.FindStringSubmatch(text); len(m) == 2 {
+			candidate := strings.TrimSpace(strings.ReplaceAll(m[1], `\n`, "\n"))
+			if candidate != "" {
+				return candidate
+			}
+		}
+		if !strings.Contains(text, " ") {
+			return ""
+		}
+	}
+	runes := []rune(text)
+	if len(runes) > 4000 {
+		text = string(runes[:4000])
+	}
+	return strings.TrimSpace(text)
 }
 
 func normalizeCopilotWorkflowID(id string) string {

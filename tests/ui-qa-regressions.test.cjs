@@ -551,3 +551,29 @@ test('QA-17, QA-19 & QA-22: Russian labels, ru-RU numbers, KB selects, SLA level
     assert.ok(!/\bon(?:click|change|submit|input)=["']/i.test(src), `Inline HTML event handler found in ${name}`);
   }
 });
+
+test('Round 2 Polish: /settings/knowledge table prevents right-edge clipping and /settings/api-check uses FinUniversity presets', () => {
+  // 5a: Knowledge table wraps long department/title cells and keeps horizontal overflow container
+  assert.match(workspaceCss, /#knowledge-review\s+\.table-wrap\s*\{[^}]*overflow-x:\s*auto[^}]*max-width:\s*100%/);
+  assert.match(workspaceCss, /#knowledge-review\s+\.keys-table\s*\{[^}]*table-layout:\s*fixed/);
+  assert.match(workspaceCss, /#knowledge-review\s+\.keys-table\s+th,\s*#knowledge-review\s+\.keys-table\s+td\s*\{[^}]*white-space:\s*normal[^}]*word-break:\s*break-word/);
+
+  // 5b: API-check simulator defaults & 3 FinUniversity scenario presets with styled pills (light & dark)
+  assert.ok(!indexHtml.includes('client@company.ru'), 'Old generic sender default must be removed');
+  assert.ok(!indexHtml.includes('Лежит сервер!'), 'Old hoster outage subject default must be removed');
+  assert.ok(!indexHtml.includes('Авария хостера'), 'Old hoster preset label must be removed');
+  assert.ok(!appJs.includes('client@company.ru'), 'Old generic sender in setIngestDemo must be removed');
+  assert.ok(!appJs.includes('Лежит сервер!'), 'Old hoster subject in setIngestDemo must be removed');
+  assert.ok(!appJs.includes('VPS-сервер в кластере NL-1'), 'Old VPS preset body must be removed');
+
+  assert.ok(indexHtml.includes('value="student@fa.demo"'));
+  assert.ok(indexHtml.includes('value="Не работает FA-WiFi в ауд. 405"'));
+  assert.ok(indexHtml.includes('class="ingest-presets"'));
+  assert.ok(indexHtml.includes('class="secondary-button ingest-preset" data-ingest-demo="hoster">Проблема с FA-WiFi</button>'));
+  assert.ok(indexHtml.includes('class="secondary-button ingest-preset" data-ingest-demo="bot">Тот же вопрос из Telegram</button>'));
+  assert.ok(indexHtml.includes('class="secondary-button ingest-preset" data-ingest-demo="billing">Авансовый отчёт по командировке</button>'));
+
+  assert.match(workspaceCss, /#channels\s+\.ingest-presets\s*\{[^}]*display:\s*flex[^}]*flex-wrap:\s*wrap/);
+  assert.match(workspaceCss, /#channels\s+\.ingest-preset\s*\{[^}]*border-radius:\s*999px/);
+  assert.match(userSettingsCss, /\[data-theme="dark"\]\s+#channels\s+\.ingest-preset\{/);
+});

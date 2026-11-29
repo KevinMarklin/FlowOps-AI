@@ -40,7 +40,8 @@ func BuilderEscalationReplyText(ticketID int, department, template string) strin
 	if strings.TrimSpace(template) == "" {
 		template = "Заявка #{ticket_id} направлена в отдел {department}."
 	}
-	return strings.NewReplacer("{ticket_id}", "#"+strconv.Itoa(ticketID), "{department}", department).Replace(template)
+	idText := "#" + strconv.Itoa(ticketID)
+	return strings.NewReplacer("#{ticket_id}", idText, "{ticket_id}", idText, "{department}", department).Replace(template)
 }
 
 func AppendSignature(answer, signature string) string {

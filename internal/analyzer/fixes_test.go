@@ -247,6 +247,44 @@ func TestGenerateStructuredStripsMarkdownJSONFences(t *testing.T) {
 	}
 }
 
+func TestGenerateStructuredSanitizesRawNewlinesAndTrailingCommas(t *testing.T) {
+	rawContent := "Ответ:\n```json\n{\n  \"title\": \"Гостевой Wi-Fi\",\n  \"content\": \"## Шаги\n1. Выберите FA-Guest.\n2. Введите код.\",\n}\n```"
+	payload, _ := json.Marshal(map[string]any{
+		"choices": []any{map[string]any{"message": map[string]string{"content": rawContent}, "finish_reason": "stop"}},
+	})
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(payload)
+	}))
+	defer server.Close()
+	t.Setenv("FLOWOPS_AI_PROVIDERS", "yandex")
+	t.Setenv("YANDEX_API_KEY", "test-key")
+	t.Setenv("YANDEX_FOLDER_ID", "test-folder")
+	t.Setenv("YANDEX_CA_FILE", "")
+	t.Setenv("FLOWOPS_AI_EMBEDDINGS", "false")
+
+	target, _ := url.Parse(server.URL)
+	base, _ := knowledge.Load(t.TempDir())
+	a := New(base)
+	origTransport := http.DefaultTransport
+	http.DefaultTransport = rewriteHostTransport{target: target, base: server.Client().Transport}
+	t.Cleanup(func() { http.DefaultTransport = origTransport })
+
+	out, used, err := a.GenerateStructured(context.Background(), "system", "user")
+	if err != nil || !used {
+		t.Fatalf("GenerateStructured failed on multiline JSON string: used=%v err=%v", used, err)
+	}
+	var parsed struct {
+		Title   string `json:"title"`
+		Content string `json:"content"`
+	}
+	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
+		t.Fatalf("sanitized JSON did not unmarshal: %v; out=%q", err, out)
+	}
+	if parsed.Title != "Гостевой Wi-Fi" || !strings.Contains(parsed.Content, "## Шаги\n1. Выберите FA-Guest.") {
+		t.Fatalf("unexpected parsed fields: %+v", parsed)
+	}
+}
+
 func TestSelectGroundedAnswerIgnoresSensitiveWordsInTrustedKB(t *testing.T) {
 	var calls atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
