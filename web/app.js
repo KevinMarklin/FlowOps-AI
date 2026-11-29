@@ -367,7 +367,7 @@
       hideAuth(me);
       setAPIStatus(true);
       if (typeof refreshConnectedChannels === 'function') refreshConnectedChannels(me);
-      else renderChannels(me.active_channels || ['Web']);
+      else renderChannels(me.user?.active_channels || me.active_channels || ['Web']);
       const apiStatus = $('#api-status');
       if (apiStatus) apiStatus.textContent = 'Сервис доступен';
       if ($('#login-password')) $('#login-password').value = '';
@@ -521,8 +521,13 @@
   }
 
   function applyDepartments(items) {
-    state.departmentCodes = [...new Set([...items.map(item => item.name), 'General'])];
-    items.forEach(item => { departments[item.name] = item.description || item.name; });
+    const list = Array.isArray(items) ? items : [];
+    state.departmentCodes = [...new Set([...list.map(item => item.name).filter(Boolean), 'General'])];
+    Object.keys(departments).forEach(key => { delete departments[key]; });
+    Object.assign(departments, defaultDepartments);
+    list.forEach(item => {
+      if (item?.name) departments[item.name] = item.description || defaultDepartments[item.name] || item.name;
+    });
     ['#smart-import-department', '#department-filter', '#analytics-department'].forEach(selector => {
       const select = $(selector); if (!select) return;
       const previous = select.value;
@@ -530,7 +535,7 @@
       const codes = ['#department-filter', '#analytics-department'].includes(selector) ? ['', ...state.departmentCodes, 'Unassigned'] : state.departmentCodes;
       codes.forEach(code => {
         const option = document.createElement('option'); option.value = code;
-        option.textContent = code ? departments[code] || code : 'Все отделы'; select.append(option);
+        option.textContent = code ? departmentLabel(code) : 'Все отделы'; select.append(option);
       });
       if (codes.includes(previous)) select.value = previous;
     });
@@ -641,25 +646,50 @@
     }[char]));
   }
 
-  const departments = {
+  const defaultDepartments = {
     Unassigned: 'Не назначен',
     General: 'Общее',
-    IT: 'ИТ-поддержка',
-    Billing: 'Финансы и биллинг',
-    HR: 'HR и кадры',
-    Accounting: 'Бухгалтерия',
-    Facilities: 'АХО и офис'
+    IT: 'ДЦТ (IT)',
+    HR: 'УКО (HR)',
+    Accounting: 'УБУиО (Бухгалтерия)',
+    Facilities: 'АХО',
+    Academic: 'Учебный офис',
+    Records: 'Документооборот',
+    Approvals: 'Согласования',
+    Billing: 'Финансы и биллинг'
   };
+  const departments = { ...defaultDepartments };
 
   const channels = {
     web: 'Сайт',
-    email: 'Почта',
-    bot: 'Бот',
+    email: 'Email',
+    bot: 'Telegram / Бот',
+    telegram: 'Telegram',
+    max: 'MAX',
+    widget: 'Виджет',
     api: 'API'
   };
 
+  function departmentLabel(code, { short = false } = {}) {
+    const key = String(code ?? '').trim();
+    if (!key) return 'Общее';
+    const orgDesc = departments[key];
+    const fallback = defaultDepartments[key];
+    if (short) {
+      if (orgDesc && orgDesc.length <= 24) return orgDesc;
+      return fallback || orgDesc || key;
+    }
+    return orgDesc || fallback || key;
+  }
+
+  function channelLabel(code) {
+    const key = String(code ?? '').trim();
+    if (!key) return 'Сайт';
+    return channels[key.toLowerCase()] || channels[key] || key;
+  }
+
   function channelTag(value) {
-    return `<span class="tag channel">${escapeHTML(channels[value] || value || 'Сайт')}</span>`;
+    return `<span class="tag channel">${escapeHTML(channelLabel(value))}</span>`;
   }
 
   const priorities = {
@@ -673,7 +703,7 @@
   }
 
   function departmentTag(value) {
-    return `<span class="tag department">${escapeHTML(departments[value] || value || 'Общее')}</span>`;
+    return `<span class="tag department">${escapeHTML(departmentLabel(value))}</span>`;
   }
 
   function regulationMarkup(value) {
@@ -725,12 +755,17 @@
   function renderChannels(active = []) {
     const element = $('#channel-indicators');
     if (!element) return;
-    const labels = { Web: 'Сайт', Telegram: 'Telegram', MAX: 'MAX', Email: 'Почта' };
-    element.hidden=!active.some(channel=>channel!=='Web');
-    element.innerHTML = active.filter(channel=>channel!=='Web')
+    const labels = { web: 'Сайт', telegram: 'Telegram', max: 'MAX', email: 'Email' };
+    const list = [...new Set((Array.isArray(active) ? active : [])
+      .map(channel => String(channel || '').trim())
+      .filter(Boolean)
+      .filter(channel => channel.toLowerCase() !== 'web')
+      .map(channel => labels[channel.toLowerCase()] || channel))];
+    element.hidden = list.length === 0;
+    element.innerHTML = list
       .map(
-        channel =>
-          `<span class="channel-indicator" title="Канал подключён"><i></i>${escapeHTML(labels[channel] || channel)}</span>`
+        label =>
+          `<span class="channel-indicator" title="Канал подключён"><i></i>${escapeHTML(label)}</span>`
       )
       .join('');
   }
@@ -745,7 +780,7 @@
       applyRoleUI(false);
       setAPIStatus(true);
       if (typeof refreshConnectedChannels === 'function') refreshConnectedChannels(me);
-      else renderChannels(me.active_channels || ['Web']);
+      else renderChannels(me.user?.active_channels || me.active_channels || ['Web']);
       const label = $('#api-status');
       if (label) {
         label.textContent = 'Сервис доступен';
@@ -757,9 +792,18 @@
 
   async function refreshConnectedChannels(me = null) {
     if (!hasSession()) return;
-    if (Array.isArray(me?.active_channels)) {
-      renderChannels(me.active_channels);
-      return;
+    const meChannels = Array.isArray(me?.user?.active_channels)
+      ? me.user.active_channels
+      : Array.isArray(me?.active_channels)
+        ? me.active_channels
+        : Array.isArray(state.user?.active_channels)
+          ? state.user.active_channels
+          : null;
+    if (Array.isArray(meChannels)) {
+      renderChannels(meChannels);
+      if (meChannels.some(c => String(c || '').toLowerCase() !== 'web') || !canTab('builder', 'connections')) {
+        return;
+      }
     }
     const generation = sessionGeneration;
     try {
@@ -1762,7 +1806,7 @@
         resultBox.innerHTML = `<div class="smart-import-summary">Создано черновиков: ${Number(count)} · источник: ${escapeHTML(response.source==='fallback'?'разбор текста без ИИ':response.source==='yandex'?'Yandex AI':response.provider||response.source||'не указан')} · замаскировано ПДн: ${Number(response.pii_masked_count || 0)}</div>${articles
           .map(
             item =>
-              `<article class="smart-import-card"><strong>${escapeHTML(item.title || 'Регламент')}</strong><small>${escapeHTML(item.department || '')}${item.keywords?.length ? ` · ${escapeHTML(item.keywords.join(', '))}` : ''}</small><pre>${escapeHTML(item.content || '')}</pre></article>`
+              `<article class="smart-import-card"><strong>${escapeHTML(item.title || 'Регламент')}</strong><small>${escapeHTML(departmentLabel(item.department || ''))}${item.keywords?.length ? ` · ${escapeHTML(item.keywords.join(', '))}` : ''}</small><pre>${escapeHTML(item.content || '')}</pre></article>`
           )
           .join('')}`;
       }
@@ -1791,7 +1835,7 @@
       });
       const meta = $('#sandbox-meta');
       if (meta) {
-        meta.textContent = `${result.matched_kb_title ? `База знаний: ${result.matched_kb_title}` : 'Совпадений в базе знаний нет'} · ${result.department} · приоритет: ${result.priority} · ${result.auto_replied ? 'автоответ' : 'передача оператору'} · ПДн скрыто: ${result.pii_masked_count || 0}`;
+        meta.textContent = `${result.matched_kb_title ? `База знаний: ${result.matched_kb_title}` : 'Совпадений в базе знаний нет'} · ${departmentLabel(result.department)} · приоритет: ${priorities[result.priority] || result.priority} · ${result.auto_replied ? 'автоответ' : 'передача оператору'} · ПДн скрыто: ${result.pii_masked_count || 0}`;
       }
       const email = $('#sandbox-email-preview');
       const text = $('#sandbox-text-preview');
@@ -1835,9 +1879,9 @@
     if (type === 'billing') {
       channel.value = 'bot';
       sender.value = '@maria_fin';
-      subject.value = '';
+      subject.value = 'Авансовый отчёт по командировке';
       message.value =
-        'С корпоративной карты дважды списалась оплата за подписку по тарифу Pro, верните переплату на баланс.';
+        'Авансовый отчёт после служебной командировки — какие документы приложить?';
     } else if (type === 'bot') {
       channel.value = 'bot';
       sender.value = '@alex_dev';
@@ -2244,7 +2288,7 @@
     return restoreSession(user || null);
   }
 
-  window.FlowOpsSupport={originalRequestText,csrfToken,currentUser:()=>state.user,switchDemoSession,ticketUpdated:(id,patch)=>{
+  window.FlowOpsSupport={originalRequestText,csrfToken,currentUser:()=>state.user,switchDemoSession,departments:()=>({...departments}),departmentCodes:()=>[...(state.departmentCodes||Object.keys(defaultDepartments).filter(k=>k!=='Unassigned'))],departmentLabel,channelLabel,ticketUpdated:(id,patch)=>{
     if(patch?.workflow_status && location.pathname===`/tickets/${id}`) renderTicketRoute();
     loadOperator(true);
   },can:permission=>!state.user?.permissions||state.user.permissions.includes(permission),closureReasons:()=>Object.entries(closureReasonLabels).filter(([id])=>id!=='unspecified'),departmentsChanged:applyDepartments,organizationChanged:c=>{
