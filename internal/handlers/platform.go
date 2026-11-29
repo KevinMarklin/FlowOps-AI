@@ -17,7 +17,12 @@ func (h *IntegrationsHandler) OrganizationConfig(w http.ResponseWriter, r *http.
 		writeError(w, 403, "Недостаточно прав")
 		return
 	}
-	if !security.HasPermission(p, "settings_manage") && !security.HasPermission(p, "ai_configure") && !security.HasPermission(p, "automation_manage") {
+	if p.Role == "analyst" {
+		if !security.HasPermission(p, "analytics_view") {
+			writeError(w, 403, "Недостаточно прав")
+			return
+		}
+	} else if !security.HasPermission(p, "settings_manage") && !security.HasPermission(p, "ai_configure") && !security.HasPermission(p, "automation_manage") {
 		writeError(w, 403, "Недостаточно прав")
 		return
 	}
@@ -30,6 +35,12 @@ func (h *IntegrationsHandler) OrganizationConfig(w http.ResponseWriter, r *http.
 		if err != nil {
 			writeError(w, 503, "Не удалось загрузить настройки")
 			return
+		}
+		if p.Role == "analyst" {
+			c.Process.Escalations = []settings.EscalationLevel{}
+			c.Process.Routing = []settings.RoutingRule{}
+			c.Process.SLA = []settings.ScopedSLA{}
+			c.AI = settings.AIPolicy{}
 		}
 		writeJSON(w, 200, c)
 		return

@@ -133,11 +133,12 @@ func (g *creationGate) lookupExisting(ctx context.Context, q rowQuerier) (bool, 
 		return false, errRequestConflict
 	}
 	ticket := models.Ticket{}
-	var traceRaw []byte
-	err = q.QueryRow(ctx, `SELECT id,user_email,COALESCE(channel,'web'),COALESCE(subject,''),COALESCE(callback_url,''),raw_text,department,priority,extracted_summary,rag_answer,operator_reply,pii_masked_count,pii_masked_types,status,created_at,delivery_status,ai_trace FROM tickets WHERE tenant_id=$1 AND id=$2 AND requester_id=$3`, security.TenantID(ctx), id, security.RequesterID(ctx)).Scan(&ticket.ID, &ticket.UserEmail, &ticket.Channel, &ticket.Subject, &ticket.CallbackURL, &ticket.RawText, &ticket.Department, &ticket.Priority, &ticket.ExtractedSummary, &ticket.RAGAnswer, &ticket.OperatorReply, &ticket.PIIMaskedCount, &ticket.PIIMaskedTypes, &ticket.Status, &ticket.CreatedAt, &ticket.DeliveryStatus, &traceRaw)
+	var assetRaw, traceRaw []byte
+	err = q.QueryRow(ctx, `SELECT id,user_email,COALESCE(channel,'web'),COALESCE(subject,''),COALESCE(callback_url,''),raw_text,department,priority,extracted_summary,rag_answer,operator_reply,pii_masked_count,pii_masked_types,status,created_at,delivery_status,COALESCE(asset_id,''),asset_snapshot,ai_trace FROM tickets WHERE tenant_id=$1 AND id=$2 AND requester_id=$3`, security.TenantID(ctx), id, security.RequesterID(ctx)).Scan(&ticket.ID, &ticket.UserEmail, &ticket.Channel, &ticket.Subject, &ticket.CallbackURL, &ticket.RawText, &ticket.Department, &ticket.Priority, &ticket.ExtractedSummary, &ticket.RAGAnswer, &ticket.OperatorReply, &ticket.PIIMaskedCount, &ticket.PIIMaskedTypes, &ticket.Status, &ticket.CreatedAt, &ticket.DeliveryStatus, &ticket.AssetID, &assetRaw, &traceRaw)
 	if err != nil {
 		return false, err
 	}
+	ticket.Asset = parseTicketAsset(assetRaw)
 	if len(traceRaw) > 0 {
 		ticket.AITrace = json.RawMessage(traceRaw)
 	}

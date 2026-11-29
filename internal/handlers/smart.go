@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
@@ -22,6 +23,7 @@ type SmartHandler struct {
 	analyzer      *analyzer.Analyzer
 	generator     func(context.Context, string, string) (string, bool, error)
 	builderConfig settings.Loader
+	logger        *slog.Logger
 }
 
 func (h *SmartHandler) WithDraftStore(store func(context.Context, importedArticle, string) (knowledgeDocument, error)) *SmartHandler {
@@ -34,12 +36,23 @@ func (h *SmartHandler) WithBuilderConfig(loader settings.Loader) *SmartHandler {
 	return h
 }
 
+func (h *SmartHandler) WithLogger(logger *slog.Logger) *SmartHandler {
+	h.logger = logger
+	return h
+}
+
 func NewSmartHandler(base *knowledge.Base, ticketAnalyzer *analyzer.Analyzer) *SmartHandler {
-	h := &SmartHandler{base: base, analyzer: ticketAnalyzer}
+	h := &SmartHandler{base: base, analyzer: ticketAnalyzer, logger: slog.Default()}
 	h.generator = func(ctx context.Context, prompt, input string) (string, bool, error) {
 		return ticketAnalyzer.GenerateStructured(ctx, prompt, input)
 	}
 	return h
+}
+
+func (h *SmartHandler) logWarn(msg string, args ...any) {
+	if h.logger != nil {
+		h.logger.Warn(msg, args...)
+	}
 }
 
 type importedArticle struct {
@@ -84,13 +97,18 @@ func (h *SmartHandler) SmartImport(w http.ResponseWriter, r *http.Request) {
 	}
 	source := "yandex"
 	if err != nil && usedLLM {
+		h.logWarn("smart import LLM response failed, falling back to local split", "error", security.SafeLogError(err))
 		articles = fallbackArticles(masked.MaskedText, input.DefaultDepartment)
 		source = "fallback"
 	}
 	if !usedLLM {
+		if err != nil {
+			h.logWarn("smart import LLM unavailable, falling back to local split", "error", security.SafeLogError(err))
+		}
 		source = "fallback"
 	}
 	if len(articles) < 1 || len(articles) > 10 {
+		h.logWarn("smart import returned unexpected article count, falling back to local split", "count", len(articles))
 		articles = fallbackArticles(masked.MaskedText, input.DefaultDepartment)
 		source = "fallback"
 	}
@@ -132,24 +150,139 @@ func (h *SmartHandler) SmartImport(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"articles": created, "count": len(created), "source": source, "pii_masked_count": masked.MaskedCount, "pii_masked_types": masked.MaskedTypes})
 }
 
+type rawImportedArticle struct {
+	Title           string   `json:"title"`
+	Department      string   `json:"department"`
+	Keywords        []string `json:"keywords"`
+	ContentMarkdown string   `json:"content_markdown"`
+	Content         string   `json:"content"`
+}
+
+func (r rawImportedArticle) toImported() importedArticle {
+	content := strings.TrimSpace(r.ContentMarkdown)
+	if content == "" {
+		content = strings.TrimSpace(r.Content)
+	}
+	return importedArticle{
+		Title:      strings.TrimSpace(r.Title),
+		Department: strings.TrimSpace(r.Department),
+		Keywords:   r.Keywords,
+		Content:    content,
+	}
+}
+
+func extractJSONObjectOrArray(raw string) string {
+	s := strings.TrimSpace(raw)
+	if strings.HasPrefix(s, "```") {
+		rest := strings.TrimPrefix(s, "```")
+		if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
+			lang := strings.TrimSpace(rest[:nl])
+			if lang == "" || strings.EqualFold(lang, "json") {
+				rest = rest[nl+1:]
+				if end := strings.LastIndex(rest, "```"); end >= 0 {
+					s = strings.TrimSpace(rest[:end])
+				}
+			}
+		} else {
+			s = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(s, "```json"), "```"))
+			s = strings.TrimSpace(strings.TrimPrefix(s, "```"))
+		}
+	}
+	if json.Valid([]byte(s)) && (strings.HasPrefix(s, "{") || strings.HasPrefix(s, "[")) {
+		return s
+	}
+	objStart, arrStart := strings.IndexByte(s, '{'), strings.IndexByte(s, '[')
+	if arrStart >= 0 && (objStart < 0 || arrStart < objStart) {
+		if end := strings.LastIndexByte(s, ']'); end > arrStart {
+			if candidate := strings.TrimSpace(s[arrStart : end+1]); json.Valid([]byte(candidate)) {
+				return candidate
+			}
+		}
+	}
+	if objStart >= 0 {
+		if end := strings.LastIndexByte(s, '}'); end > objStart {
+			if candidate := strings.TrimSpace(s[objStart : end+1]); json.Valid([]byte(candidate)) {
+				return candidate
+			}
+		}
+	}
+	return s
+}
+
+func parseImportedArticles(rawAnswer string) ([]importedArticle, error) {
+	cleaned := extractJSONObjectOrArray(rawAnswer)
+	if cleaned == "" {
+		return nil, fmt.Errorf("empty structured article response")
+	}
+	var envelope struct {
+		Articles []rawImportedArticle `json:"articles"`
+	}
+	if err := json.Unmarshal([]byte(cleaned), &envelope); err == nil && len(envelope.Articles) > 0 {
+		out := make([]importedArticle, 0, len(envelope.Articles))
+		for _, item := range envelope.Articles {
+			conv := item.toImported()
+			if conv.Title != "" && conv.Content != "" {
+				out = append(out, conv)
+			}
+		}
+		if len(out) > 0 {
+			return out, nil
+		}
+	}
+	var list []rawImportedArticle
+	if err := json.Unmarshal([]byte(cleaned), &list); err == nil && len(list) > 0 {
+		out := make([]importedArticle, 0, len(list))
+		for _, item := range list {
+			conv := item.toImported()
+			if conv.Title != "" && conv.Content != "" {
+				out = append(out, conv)
+			}
+		}
+		if len(out) > 0 {
+			return out, nil
+		}
+	}
+	var single rawImportedArticle
+	if err := json.Unmarshal([]byte(cleaned), &single); err == nil {
+		conv := single.toImported()
+		if conv.Title != "" && conv.Content != "" {
+			return []importedArticle{conv}, nil
+		}
+	}
+	return nil, fmt.Errorf("invalid structured article response")
+}
+
 func (h *SmartHandler) generateArticles(ctx context.Context, text, department string) ([]importedArticle, bool, error) {
+	systemPrompt := smartImportPrompt
+	if h.builderConfig != nil {
+		cfg := settings.LoadOrDefault(ctx, h.builderConfig)
+		if len(cfg.Departments) > 0 {
+			var depts strings.Builder
+			depts.WriteString(" Допустимые коды отделов организации: ")
+			for i, d := range cfg.Departments {
+				if i > 0 {
+					depts.WriteString("; ")
+				}
+				depts.WriteString(strings.TrimSpace(d.Name))
+				if desc := strings.TrimSpace(d.Description); desc != "" {
+					depts.WriteString(" (" + desc + ")")
+				}
+			}
+			depts.WriteString(".")
+			systemPrompt += depts.String()
+		}
+	}
 	prompt := fmt.Sprintf("Отдел по умолчанию: %s\n\nМатериал:\n%s", department, text)
-	answer, attempted, err := h.generator(ctx, smartImportPrompt, prompt)
+	answer, attempted, err := h.generator(ctx, systemPrompt, prompt)
 	if err != nil || !attempted {
 		return nil, attempted, err
 	}
-	var articles []importedArticle
-	answer = strings.TrimSpace(strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(answer), "```"), "```json"))
-	var envelope struct {
-		Articles []importedArticle `json:"articles"`
-	}
-	if err := json.Unmarshal([]byte(answer), &envelope); err == nil {
-		articles = envelope.Articles
-	} else if err := json.Unmarshal([]byte(answer), &articles); err != nil {
-		return nil, true, fmt.Errorf("invalid structured article response")
-	}
-	if len(articles) < 1 || len(articles) > 10 {
-		return nil, true, fmt.Errorf("invalid structured article response")
+	articles, parseErr := parseImportedArticles(answer)
+	if parseErr != nil || len(articles) < 1 || len(articles) > 10 {
+		if parseErr == nil {
+			parseErr = fmt.Errorf("unexpected article count: %d", len(articles))
+		}
+		return nil, true, parseErr
 	}
 	return articles, true, nil
 }

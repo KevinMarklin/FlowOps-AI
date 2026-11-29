@@ -90,7 +90,13 @@ func main() {
 			}
 		}
 	}()
+	envChannelTenant := resolveEnvChannelTenant(context.Background(), func(ctx context.Context, tenantID string) bool {
+		var exists bool
+		return pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM workspaces WHERE tenant_id=$1)`, tenantID).Scan(&exists) == nil && exists
+	})
+	logger.Info("env channel target tenant resolved", "tenant_id", envChannelTenant)
 	envChannelConfig := channels.Config{
+		TenantID:      envChannelTenant,
 		TelegramToken: os.Getenv("TELEGRAM_BOT_TOKEN"),
 		MaxToken:      os.Getenv("MAX_BOT_TOKEN"),
 		MaxAPIURL:     os.Getenv("MAX_API_URL"),
@@ -166,19 +172,32 @@ func main() {
 			}
 		}
 	}()
-	smartHandler := handlers.NewSmartHandler(knowledgeBase, ticketAnalyzer).WithBuilderConfig(loadBuilderConfig).WithDraftStore(knowledgeHandler.ImportDraft)
+	smartHandler := handlers.NewSmartHandler(knowledgeBase, ticketAnalyzer).WithBuilderConfig(loadBuilderConfig).WithDraftStore(knowledgeHandler.ImportDraft).WithLogger(logger)
 	go delivery.New(pool, ticketsHandler.Deliver).Run(channelContext, logger)
 	channelStatusUpdate := func(tenant, channel, status, lastError string) {
 		entry := map[string]string{"status": status, "last_error": security.SafeChannelError(lastError)}
-		_, _ = pool.Exec(context.Background(), `UPDATE app_settings SET channel_metadata=jsonb_set(channel_metadata,ARRAY[$1],COALESCE(channel_metadata->$1,'{}'::jsonb)||$2::jsonb,TRUE) WHERE tenant_id=$3 AND id=TRUE`, channel, mustJSON(entry), tenant)
+		_, _ = pool.Exec(context.Background(), `INSERT INTO app_settings(tenant_id,id,channel_metadata) VALUES($3,TRUE,jsonb_build_object($1::text,$2::jsonb)) ON CONFLICT(tenant_id,id) DO UPDATE SET channel_metadata=jsonb_set(app_settings.channel_metadata,ARRAY[$1],COALESCE(app_settings.channel_metadata->$1,'{}'::jsonb)||$2::jsonb,TRUE)`, channel, mustJSON(entry), tenant)
 	}
-	channelManager := channels.NewManager(channelContext, ticketsHandler.IngestMessage, logger, channelStatusUpdate).WithEmployeeTickets(ticketsHandler)
+	channelMetadataUpdate := func(tenant, channel string, fields map[string]string) {
+		if len(fields) == 0 {
+			return
+		}
+		safe := make(map[string]string, len(fields))
+		for k, v := range fields {
+			if k == "last_error" {
+				v = security.SafeChannelError(v)
+			}
+			safe[k] = v
+		}
+		_, _ = pool.Exec(context.Background(), `INSERT INTO app_settings(tenant_id,id,channel_metadata) VALUES($3,TRUE,jsonb_build_object($1::text,$2::jsonb)) ON CONFLICT(tenant_id,id) DO UPDATE SET channel_metadata=jsonb_set(app_settings.channel_metadata,ARRAY[$1],COALESCE(app_settings.channel_metadata->$1,'{}'::jsonb)||$2::jsonb,TRUE)`, channel, mustJSON(safe), tenant)
+	}
+	channelManager := channels.NewManager(channelContext, ticketsHandler.IngestMessage, logger, channelStatusUpdate).WithEmployeeTickets(ticketsHandler).WithMetadataUpdate(channelMetadataUpdate)
 	loadTenantChannels := func(ctx context.Context, tenant string) (channels.Config, error) {
 		base := channels.Config{TenantID: tenant, MaxAPIURL: os.Getenv("MAX_API_URL"), MaxCAFile: os.Getenv("MAX_CA_FILE"), BuilderConfig: func(ctx context.Context) (settings.BuilderConfig, error) {
 			return integrationsHandler.LoadBuilderConfig(security.WithTenantID(ctx, tenant))
 		}}
 		var raw []byte
-		if err := pool.QueryRow(ctx, `SELECT channel_config FROM app_settings WHERE tenant_id=$1 AND id=TRUE`, tenant).Scan(&raw); err != nil && tenant != "default" {
+		if err := pool.QueryRow(ctx, `SELECT channel_config FROM app_settings WHERE tenant_id=$1 AND id=TRUE`, tenant).Scan(&raw); err != nil && tenant != envChannelTenant {
 			return base, nil
 		}
 		values := map[string]string{}
@@ -188,6 +207,7 @@ func main() {
 		}
 		return channels.ForTenant(tenant, envChannelConfig, base, values), nil
 	}
+	integrationsHandler.WithChannelLoader(loadTenantChannels)
 	tenantDispatcher := channels.NewTenantDispatcher(loadTenantChannels)
 	ticketsHandler.WithTenantDispatcher(tenantDispatcher)
 	rows, err := pool.Query(context.Background(), `SELECT tenant_id FROM workspaces ORDER BY tenant_id`)
@@ -209,23 +229,24 @@ func main() {
 			channelManager.Configure(tenant, config)
 		}
 	}
-	// Seed uniqueness reservations for legacy/default environment credentials so
-	// the same account cannot be connected from another tenant.
-	defaultConfig, _ := loadTenantChannels(context.Background(), "default")
-	for _, entry := range []struct{ channel, token string }{{"telegram", defaultConfig.TelegramToken}, {"max", defaultConfig.MaxToken}} {
+	// Seed uniqueness reservations for environment credentials on envChannelTenant
+	// (migrating stale legacy "default" bindings when envChannelTenant != "default").
+	envTargetConfig, _ := loadTenantChannels(context.Background(), envChannelTenant)
+	for _, entry := range []struct{ channel, token string }{{"telegram", envTargetConfig.TelegramToken}, {"max", envTargetConfig.MaxToken}} {
 		if strings.TrimSpace(entry.token) == "" {
 			continue
 		}
 		identity := channels.ChannelTokenIdentity(entry.channel, entry.token)
-		if _, err := pool.Exec(context.Background(), `INSERT INTO channel_bindings(identity,tenant_id,channel) VALUES($1,'default',$2) ON CONFLICT(identity) DO NOTHING`, identity, entry.channel); err != nil {
-			logger.Error("failed to reserve default channel identity", "channel", entry.channel, "error", err)
+		if _, err := pool.Exec(context.Background(), `INSERT INTO channel_bindings(identity,tenant_id,channel) VALUES($1,$2,$3) ON CONFLICT(identity) DO UPDATE SET tenant_id=EXCLUDED.tenant_id WHERE channel_bindings.tenant_id='default'`, identity, envChannelTenant, entry.channel); err != nil {
+			logger.Error("failed to reserve env channel identity", "tenant_id", envChannelTenant, "channel", entry.channel, "error", err)
 		}
 	}
-	if parsed, parseErr := mail.ParseAddress(defaultConfig.MailUser); parseErr == nil && strings.TrimSpace(defaultConfig.MailIMAPHost) != "" {
-		identity := "mail:" + strings.ToLower(parsed.Address) + "@" + strings.ToLower(strings.TrimSpace(defaultConfig.MailIMAPHost))
-		if _, err := pool.Exec(context.Background(), `INSERT INTO channel_bindings(identity,tenant_id,channel) VALUES($1,'default','email') ON CONFLICT(identity) DO NOTHING`, identity); err != nil {
-			logger.Error("failed to reserve default email identity", "error", err)
+	if parsed, parseErr := mail.ParseAddress(envTargetConfig.MailUser); parseErr == nil && strings.TrimSpace(envTargetConfig.MailIMAPHost) != "" {
+		identity := "mail:" + strings.ToLower(parsed.Address) + "@" + strings.ToLower(strings.TrimSpace(envTargetConfig.MailIMAPHost))
+		if _, err := pool.Exec(context.Background(), `INSERT INTO channel_bindings(identity,tenant_id,channel) VALUES($1,$2,'email') ON CONFLICT(identity) DO UPDATE SET tenant_id=EXCLUDED.tenant_id WHERE channel_bindings.tenant_id='default'`, identity, envChannelTenant); err != nil {
+			logger.Error("failed to reserve env email identity", "tenant_id", envChannelTenant, "error", err)
 		}
+		channelMetadataUpdate(envChannelTenant, "email", map[string]string{"email_user": parsed.Address})
 	}
 	integrationsHandler.WithChannelRestart(func(tenant string, values map[string]string) {
 		config, loadErr := loadTenantChannels(context.Background(), tenant)
@@ -247,7 +268,7 @@ func main() {
 		}
 	})
 	mux := http.NewServeMux()
-	workspaceHandler := security.NewWorkspaceHandler(pool)
+	workspaceHandler := security.NewWorkspaceHandler(pool).WithActiveChannels(tenantDispatcher.EnabledChannels)
 	passwordHandler := security.NewPasswordHandler(pool)
 	botLinksHandler := security.NewBotLinksHandler(pool)
 	mux.HandleFunc("GET /api/health", healthHandler(pool.Ping))
@@ -313,6 +334,13 @@ func main() {
 	mux.HandleFunc("GET /api/v1/integrations/1c/data", integrationsHandler.OneC)
 	registerSectionRoutes(mux)
 	documentation.Register(mux, "LICENSE")
+	mux.HandleFunc("GET /license/{$}", func(w http.ResponseWriter, r *http.Request) {
+		cloned := r.Clone(r.Context())
+		u := *r.URL
+		u.Path = "/license"
+		cloned.URL = &u
+		mux.ServeHTTP(w, cloned)
+	})
 	mux.Handle("GET /widget.js", noStoreFileServer(http.Dir("web")))
 	mux.Handle("GET /", noStoreFileServer(http.Dir("web")))
 	mux.Handle("POST /api/tickets/{id}/feedback", security.ProtectIngestWithKeys(http.HandlerFunc(ticketsHandler.Feedback), os.Getenv("FLOWOPS_INGEST_TOKEN"), pool))
@@ -430,11 +458,19 @@ func securityHeadersMiddleware(next http.Handler) http.Handler {
 		if path != "/widget.js" && !strings.HasPrefix(path, "/api/v1/widget/") {
 			w.Header().Set("X-Frame-Options", "DENY")
 		}
-		if !strings.HasPrefix(path, "/documentation") && path != "/license" {
-			w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'")
-		}
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'")
 		next.ServeHTTP(w, r)
 	})
+}
+
+func resolveEnvChannelTenant(ctx context.Context, workspaceExists func(context.Context, string) bool) string {
+	if explicit := strings.TrimSpace(os.Getenv("FLOWOPS_ENV_CHANNEL_TENANT")); explicit != "" {
+		return explicit
+	}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("FLOWOPS_DEMO_MODE")), "true") && workspaceExists != nil && workspaceExists(ctx, "ws_fa_demo") {
+		return "ws_fa_demo"
+	}
+	return "default"
 }
 
 func envBool(name string, fallback bool) bool {

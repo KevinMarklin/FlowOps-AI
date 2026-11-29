@@ -155,12 +155,64 @@ func handleMaxCallback(ctx context.Context, cfg Config, update maxUpdate, servic
 	return sendMaxScreen(ctx, cfg, user, employeeAction(ctx, sender, action, service, cfg.BuilderConfig))
 }
 
+func fetchMaxBotInfo(ctx context.Context, cfg Config) (int64, string, string, error) {
+	resp, err := maxRequest(ctx, cfg, http.MethodGet, "/me", nil, nil)
+	if err != nil {
+		return 0, "", "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return 0, "", "", fmt.Errorf("MAX /me returned %s", resp.Status)
+	}
+	var payload struct {
+		UserID    int64  `json:"user_id"`
+		ID        int64  `json:"id"`
+		Username  string `json:"username"`
+		Name      string `json:"name"`
+		FirstName string `json:"first_name"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&payload); err != nil {
+		return 0, "", "", err
+	}
+	id := payload.UserID
+	if id == 0 {
+		id = payload.ID
+	}
+	name := strings.TrimSpace(payload.Name)
+	if name == "" {
+		name = strings.TrimSpace(payload.FirstName)
+	}
+	return id, strings.TrimSpace(payload.Username), name, nil
+}
+
 func runMax(ctx context.Context, cfg Config, ingest IngestFunc, logger interface {
 	Info(string, ...any)
 	Error(string, ...any)
 }, services ...EmployeeTickets) {
 	ctx = security.WithTenantID(ctx, cfg.TenantID)
 	cfg.updateStatus("max", "starting", "")
+	if cfg.MetadataUpdate != nil {
+		setupCtx, setupCancel := context.WithTimeout(ctx, 10*time.Second)
+		if botID, username, name, infoErr := fetchMaxBotInfo(setupCtx, cfg); infoErr == nil {
+			meta := map[string]string{"status": "connected", "last_error": ""}
+			if botID > 0 {
+				meta["bot_id"] = strconv.FormatInt(botID, 10)
+			}
+			if username != "" {
+				meta["bot_username"] = username
+			}
+			if name != "" {
+				meta["bot_name"] = name
+			}
+			cfg.updateMetadata("max", meta)
+			if logger != nil && (username != "" || name != "") {
+				logger.Info("MAX bot identified", "tenant_id", cfg.TenantID, "bot_username", username)
+			}
+		} else if logger != nil {
+			logger.Error("MAX /me lookup failed", "error", "operation failed")
+		}
+		setupCancel()
+	}
 	var employeeTickets EmployeeTickets
 	if len(services) > 0 {
 		employeeTickets = services[0]

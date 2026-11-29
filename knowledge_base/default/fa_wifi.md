@@ -1,6 +1,6 @@
 ---
 department: IT
-keywords: fa-wifi, wi-fi, wifi, вайфай, вай-фай, сеть кампуса
+keywords: fa-wifi, wi-fi, wifi, вайфай, вай-фай, беспроводной интернет, беспроводной, интернет, роутер, сеть, сеть кампуса
 kind: permanent
 ---
 # Подключение к FA-WiFi в кампусе

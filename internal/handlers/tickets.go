@@ -46,13 +46,67 @@ func NewTicketsHandler(db *pgxpool.Pool, logger *slog.Logger, ticketAnalyzer *an
 	if db != nil {
 		handler.creationSlots = make(chan struct{}, max(1, int(db.Config().MaxConns)/2))
 	}
-	if ticketAnalyzer != nil {
-		handler.structuredGenerator = ticketAnalyzer.GenerateStructured
-	}
 	if len(dispatchers) > 0 {
 		handler.dispatcher = dispatchers[0]
 	}
 	return handler
+}
+
+func (h *TicketsHandler) structuredAvailable() bool {
+	return h.structuredGenerator != nil || h.analyzer != nil
+}
+
+func (h *TicketsHandler) callStructured(ctx context.Context, system, user string) (string, bool, error) {
+	if h.structuredGenerator != nil {
+		return h.structuredGenerator(ctx, system, user)
+	}
+	if h.analyzer != nil {
+		return h.analyzer.GenerateStructured(ctx, system, user)
+	}
+	return "", false, nil
+}
+
+func (h *TicketsHandler) callStructuredPrechecked(ctx context.Context, system, safeUser string) (string, bool, error) {
+	if h.structuredGenerator != nil {
+		return h.structuredGenerator(ctx, system, safeUser)
+	}
+	if h.analyzer != nil {
+		return h.analyzer.GenerateStructuredPrechecked(ctx, system, safeUser)
+	}
+	return "", false, nil
+}
+
+func autoTicketSubject(rawText string) string {
+	base := rawText
+	for _, sep := range []string{"\n\nУточнения заявителя:", "\n\nУточнения пропущены:", "\n\nОбъект:"} {
+		if cut, _, found := strings.Cut(base, sep); found {
+			base = cut
+		}
+	}
+	masked := security.MaskPII(base).MaskedText
+	cleaned := strings.Join(strings.Fields(strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ").Replace(masked)), " ")
+	runes := []rune(cleaned)
+	const maxRunes = 96
+	if len(runes) <= maxRunes {
+		return cleaned
+	}
+	cut := string(runes[:maxRunes])
+	if idx := strings.LastIndex(cut, " "); idx > 30 {
+		cut = cut[:idx]
+	}
+	cut = strings.TrimRight(cut, " ,;:-—–")
+	return cut + "…"
+}
+
+func parseTicketAsset(raw []byte) *models.TicketAsset {
+	if len(raw) <= 2 {
+		return nil
+	}
+	var asset models.TicketAsset
+	if json.Unmarshal(raw, &asset) != nil || (asset.ID == "" && asset.Name == "") {
+		return nil
+	}
+	return &asset
 }
 
 func (h *TicketsHandler) WithBackgroundContext(ctx context.Context) *TicketsHandler {
@@ -264,22 +318,24 @@ func (h *TicketsHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	subject := autoTicketSubject(request.RawText)
 	const query = `WITH inserted AS (INSERT INTO tickets (requester_id,tenant_id,user_email, channel, subject, callback_url, raw_text, department, priority, extracted_summary, rag_answer, pii_masked_count, pii_masked_types, status,category,ticket_type,custom_priority,tags,custom_data,form_snapshot,form_id,asset_id,asset_snapshot,ai_trace)
-VALUES ($11,$1,$2, 'web', NULL, NULL, $3, $4, $5, $6, $7, $8, $9, $10,$12,$13,$15,$16,$14,$17,$19,$20,$21,$22)
-RETURNING id, user_email, COALESCE(channel, 'web'), COALESCE(subject, ''), COALESCE(callback_url, ''), raw_text, department, priority, extracted_summary, rag_answer, operator_reply, pii_masked_count, pii_masked_types, status, created_at, delivery_status, ai_trace), fields_saved AS (INSERT INTO ticket_custom_fields(tenant_id,ticket_id,revision,values) SELECT $1,id,1,$14::jsonb FROM inserted)  , attachments_saved AS (INSERT INTO ticket_attachments(id,tenant_id,ticket_id,author_id,filename,mime,content) SELECT a->>'id',$1,i.id,$11,a->>'filename',a->>'mime',decode(a->>'content','base64') FROM inserted i CROSS JOIN jsonb_array_elements($18::jsonb) a) SELECT * FROM inserted`
+VALUES ($11,$1,$2, 'web', $23, NULL, $3, $4, $5, $6, $7, $8, $9, $10,$12,$13,$15,$16,$14,$17,$19,$20,$21,$22)
+RETURNING id, user_email, COALESCE(channel, 'web'), COALESCE(subject, ''), COALESCE(callback_url, ''), raw_text, department, priority, extracted_summary, rag_answer, operator_reply, pii_masked_count, pii_masked_types, status, created_at, delivery_status, COALESCE(asset_id, ''), asset_snapshot, ai_trace), fields_saved AS (INSERT INTO ticket_custom_fields(tenant_id,ticket_id,revision,values) SELECT $1,id,1,$14::jsonb FROM inserted)  , attachments_saved AS (INSERT INTO ticket_attachments(id,tenant_id,ticket_id,author_id,filename,mime,content) SELECT a->>'id',$1,i.id,$11,a->>'filename',a->>'mime',decode(a->>'content','base64') FROM inserted i CROSS JOIN jsonb_array_elements($18::jsonb) a) SELECT * FROM inserted`
 
 	var ticket models.Ticket
-	var traceRaw []byte
-	err := gate.query.QueryRow(r.Context(), query, security.TenantID(r.Context()), request.UserEmail, request.RawText, analysis.Department, analysis.Priority, analysis.ExtractedSummary, analysis.RAGAnswer, analysis.PIIMaskedCount, analysis.PIIMaskedTypes, status, security.RequesterID(r.Context()), request.Category, request.TicketType, fieldsJSON, request.PriorityID, tagsJSON, formSnapshot, attachmentJSON, request.FormID, request.AssetID, assetSnapshot, marshalAITrace(analysis.Trace)).Scan(
+	var assetRaw, traceRaw []byte
+	err := gate.query.QueryRow(r.Context(), query, security.TenantID(r.Context()), request.UserEmail, request.RawText, analysis.Department, analysis.Priority, analysis.ExtractedSummary, analysis.RAGAnswer, analysis.PIIMaskedCount, analysis.PIIMaskedTypes, status, security.RequesterID(r.Context()), request.Category, request.TicketType, fieldsJSON, request.PriorityID, tagsJSON, formSnapshot, attachmentJSON, request.FormID, request.AssetID, assetSnapshot, marshalAITrace(analysis.Trace), subject).Scan(
 		&ticket.ID, &ticket.UserEmail, &ticket.Channel, &ticket.Subject, &ticket.CallbackURL, &ticket.RawText, &ticket.Department,
 		&ticket.Priority, &ticket.ExtractedSummary, &ticket.RAGAnswer, &ticket.OperatorReply,
-		&ticket.PIIMaskedCount, &ticket.PIIMaskedTypes, &ticket.Status, &ticket.CreatedAt, &ticket.DeliveryStatus, &traceRaw,
+		&ticket.PIIMaskedCount, &ticket.PIIMaskedTypes, &ticket.Status, &ticket.CreatedAt, &ticket.DeliveryStatus, &ticket.AssetID, &assetRaw, &traceRaw,
 	)
 	if err != nil {
 		h.logger.Error("failed to create ticket")
 		writeError(w, http.StatusInternalServerError, "failed to create ticket")
 		return
 	}
+	ticket.Asset = parseTicketAsset(assetRaw)
 	if len(traceRaw) > 0 {
 		ticket.AITrace = json.RawMessage(traceRaw)
 	}
@@ -301,6 +357,7 @@ func (h *TicketsHandler) Ingest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "channel and message are required; channel must be web, email, bot or api")
 		return
 	}
+	request.Channel = strings.ToLower(strings.TrimSpace(request.Channel))
 	if err := h.validateIngest(request); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -322,6 +379,7 @@ func (h *TicketsHandler) Ingest(w http.ResponseWriter, r *http.Request) {
 
 // IngestMessage is shared by the public Ingest endpoint and background channel workers.
 func (h *TicketsHandler) IngestMessage(ctx context.Context, request models.IngestRequest) (channels.IngestResult, error) {
+	request.Channel = strings.ToLower(strings.TrimSpace(request.Channel))
 	botTenant := ""
 	if request.Channel == "bot" && security.BotSenderChannel(request.Sender) != "" {
 		botTenant = security.TenantID(ctx)
@@ -354,7 +412,7 @@ func (h *TicketsHandler) IngestMessage(ctx context.Context, request models.Inges
 		if matchErr == nil && !dialogueClosed(matchedStatus) {
 			replyKey := request.IdempotencyKey
 			if replyKey == "" {
-				replyKey = "email-reply-" + requestHash([]byte(strings.ToLower(strings.TrimSpace(request.Sender))+":"+request.Message))[:24]
+				replyKey = "email-reply-" + requestHash([]byte(strings.ToLower(strings.TrimSpace(request.Sender)) + ":" + request.Message))[:24]
 			}
 			actor := dialogueActor{sender: strings.TrimSpace(request.Sender)}
 			updated, appendErr := h.appendDialogue(ctx, matchedID, actor, request.Message, replyKey, false)
@@ -398,12 +456,18 @@ func (h *TicketsHandler) IngestMessage(ctx context.Context, request models.Inges
 	if gate.existing != nil {
 		return h.ingestResult(ctx, *gate.existing), nil
 	}
+	subject := strings.TrimSpace(request.Subject)
+	if subject == "" {
+		subject = autoTicketSubject(rawText)
+	} else {
+		subject = strings.Join(strings.Fields(strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ").Replace(security.MaskPII(subject).MaskedText)), " ")
+	}
 	const query = `INSERT INTO tickets (tenant_id,user_email, channel, subject, callback_url, raw_text, department, priority, extracted_summary, rag_answer, pii_masked_count, pii_masked_types, status,requester_id,bot_tenant_id,form_snapshot,ai_trace)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,$14,$15,COALESCE((SELECT jsonb_set(jsonb_set(definition,'{revision}',to_jsonb(revision)),'{fields}',COALESCE((SELECT jsonb_agg(jsonb_set(f,'{required}','false'::jsonb,TRUE)) FROM jsonb_array_elements(COALESCE(definition->'fields','[]'::jsonb)) f),'[]'::jsonb)) FROM organization_ticket_forms WHERE tenant_id=$1),'{"revision":0,"fields":[]}'::jsonb),$16)
 	RETURNING id, user_email, COALESCE(channel, 'web'), COALESCE(subject, ''), COALESCE(callback_url, ''), raw_text, department, priority, extracted_summary, rag_answer, operator_reply, pii_masked_count, pii_masked_types, status, created_at, delivery_status, ai_trace`
 	var ticket models.Ticket
 	var traceRaw []byte
-	err = gate.query.QueryRow(ctx, query, tenant, request.Sender, request.Channel, request.Subject, request.CallbackURL, rawText, analysis.Department, analysis.Priority, analysis.ExtractedSummary, analysis.RAGAnswer, analysis.PIIMaskedCount, analysis.PIIMaskedTypes, status, security.RequesterID(ctx), botTenant, marshalAITrace(analysis.Trace)).Scan(
+	err = gate.query.QueryRow(ctx, query, tenant, request.Sender, request.Channel, subject, request.CallbackURL, rawText, analysis.Department, analysis.Priority, analysis.ExtractedSummary, analysis.RAGAnswer, analysis.PIIMaskedCount, analysis.PIIMaskedTypes, status, security.RequesterID(ctx), botTenant, marshalAITrace(analysis.Trace)).Scan(
 		&ticket.ID, &ticket.UserEmail, &ticket.Channel, &ticket.Subject, &ticket.CallbackURL, &ticket.RawText, &ticket.Department, &ticket.Priority, &ticket.ExtractedSummary, &ticket.RAGAnswer, &ticket.OperatorReply, &ticket.PIIMaskedCount, &ticket.PIIMaskedTypes, &ticket.Status, &ticket.CreatedAt, &ticket.DeliveryStatus, &traceRaw)
 	if err != nil {
 		return channels.IngestResult{}, err
@@ -466,7 +530,9 @@ func initialTicketStatus(analysis analyzer.Result) string {
 	return "assigned_to_operator"
 }
 
-func validChannel(value string) bool { return hasValue(value, "web", "email", "bot", "api", "widget") }
+func validChannel(value string) bool {
+	return hasValue(value, "web", "email", "bot", "api", "widget", "telegram", "max")
+}
 func departmentLabel(value string) string {
 	if value == "Billing" {
 		return "Финансы и биллинг"
@@ -1033,7 +1099,7 @@ SELECT id, user_email, COALESCE(channel, 'web'), COALESCE(subject, ''), COALESCE
          NOT EXISTS(SELECT 1 FROM ticket_operator_reads r WHERE r.tenant_id=t.tenant_id AND r.ticket_id=t.id AND r.operator_id=$6)
          OR EXISTS(SELECT 1 FROM ticket_messages m WHERE m.tenant_id=t.tenant_id AND m.ticket_id=t.id AND m.role='employee' AND m.id>COALESCE((SELECT r.last_message_id FROM ticket_operator_reads r WHERE r.tenant_id=t.tenant_id AND r.ticket_id=t.id AND r.operator_id=$6),0))
        ))
-, ` + ticketDisplayStatusSQL + `, ` + ticketRequesterEmailSQL + `, ai_trace
+, ` + ticketDisplayStatusSQL + `, ` + ticketRequesterEmailSQL + `, COALESCE(asset_id, ''), asset_snapshot, ai_trace
 FROM tickets t WHERE tenant_id=$1 AND flowops_ticket_visible(t.tenant_id,$3,t.department,t.requester_id,t.id) AND ($2=FALSE OR requester_id=$3) AND ($4=0 OR id<$4)
 AND ($8<>'' OR NOT $7 OR NOT EXISTS(SELECT 1 FROM ticket_queue_hidden h WHERE h.tenant_id=t.tenant_id AND h.ticket_id=t.id AND h.operator_id=$6 AND NOT EXISTS(SELECT 1 FROM ticket_messages m WHERE m.tenant_id=t.tenant_id AND m.ticket_id=t.id AND m.role='employee' AND m.source_key<>'initial' AND m.id>h.last_employee_message_id)))
 AND ($8='' OR ($10::bigint>0 AND t.id=$10) OR ($10::bigint=0 AND (translate(concat_ws(E'\n',user_email,subject,raw_text,extracted_summary,operator_reply,` + ticketRequesterEmailSQL + `),'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯё','абвгдеежзийклмнопрстуфхцчшщъыьэюяе') ILIKE $9 OR EXISTS(SELECT 1 FROM ticket_messages m WHERE m.tenant_id=t.tenant_id AND m.ticket_id=t.id AND translate(m.body,'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯё','абвгдеежзийклмнопрстуфхцчшщъыьэюяе') ILIKE $9))))
@@ -1052,16 +1118,17 @@ ORDER BY id DESC LIMIT $5`
 	tickets := make([]models.Ticket, 0)
 	for rows.Next() {
 		var ticket models.Ticket
-		var traceRaw []byte
+		var assetRaw, traceRaw []byte
 		if err := rows.Scan(
 			&ticket.ID, &ticket.UserEmail, &ticket.Channel, &ticket.Subject, &ticket.CallbackURL, &ticket.RawText, &ticket.Department,
 			&ticket.Priority, &ticket.ExtractedSummary, &ticket.RAGAnswer, &ticket.OperatorReply, &ticket.PIIMaskedCount, &ticket.PIIMaskedTypes,
-			&ticket.Status, &ticket.CreatedAt, &ticket.DeliveryStatus, &ticket.UnreadEmployeeMessage, &ticket.DisplayStatus, &ticket.RequesterEmail, &traceRaw,
+			&ticket.Status, &ticket.CreatedAt, &ticket.DeliveryStatus, &ticket.UnreadEmployeeMessage, &ticket.DisplayStatus, &ticket.RequesterEmail, &ticket.AssetID, &assetRaw, &traceRaw,
 		); err != nil {
 			h.logger.Error("failed to scan ticket")
 			writeError(w, http.StatusInternalServerError, "failed to read tickets")
 			return
 		}
+		ticket.Asset = parseTicketAsset(assetRaw)
 		if len(traceRaw) > 0 {
 			ticket.AITrace = json.RawMessage(traceRaw)
 		}
@@ -1088,18 +1155,19 @@ func (h *TicketsHandler) Detail(w http.ResponseWriter, r *http.Request) {
 	}
 	const query = `SELECT id, COALESCE(user_email,''), COALESCE(channel, 'web'), COALESCE(subject, ''), COALESCE(callback_url, ''), raw_text, department, priority, extracted_summary,
        rag_answer, operator_reply, pii_masked_count, pii_masked_types, status, created_at, delivery_status,
-COALESCE((SELECT a.details FROM audit_logs a WHERE a.tenant_id=t.tenant_id AND a.ticket_id=t.id AND a.event_type='TICKET_CLOSED' AND a.created_at>=t.created_at ORDER BY a.created_at DESC,a.id DESC LIMIT 1),''), ` + ticketDisplayStatusSQL + `, ` + ticketRequesterEmailSQL + `, first_response_due_at,resolution_due_at,ai_trace
+COALESCE((SELECT a.details FROM audit_logs a WHERE a.tenant_id=t.tenant_id AND a.ticket_id=t.id AND a.event_type='TICKET_CLOSED' AND a.created_at>=t.created_at ORDER BY a.created_at DESC,a.id DESC LIMIT 1),''), ` + ticketDisplayStatusSQL + `, ` + ticketRequesterEmailSQL + `, first_response_due_at,resolution_due_at,COALESCE(asset_id,''),asset_snapshot,ai_trace
 FROM tickets t WHERE id = $1 AND tenant_id=$2 AND ($3=FALSE OR requester_id=$4)`
 	var ticket models.Ticket
-	var traceRaw []byte
+	var assetRaw, traceRaw []byte
 	err := h.db.QueryRow(r.Context(), query, id, security.TenantID(r.Context()), security.IsEmployee(r.Context()), security.RequesterID(r.Context())).Scan(
 		&ticket.ID, &ticket.UserEmail, &ticket.Channel, &ticket.Subject, &ticket.CallbackURL, &ticket.RawText, &ticket.Department,
-		&ticket.Priority, &ticket.ExtractedSummary, &ticket.RAGAnswer, &ticket.OperatorReply, &ticket.PIIMaskedCount, &ticket.PIIMaskedTypes, &ticket.Status, &ticket.CreatedAt, &ticket.DeliveryStatus, &ticket.ClosureReason, &ticket.DisplayStatus, &ticket.RequesterEmail, &ticket.FirstResponseDueAt, &ticket.ResolutionDueAt, &traceRaw,
+		&ticket.Priority, &ticket.ExtractedSummary, &ticket.RAGAnswer, &ticket.OperatorReply, &ticket.PIIMaskedCount, &ticket.PIIMaskedTypes, &ticket.Status, &ticket.CreatedAt, &ticket.DeliveryStatus, &ticket.ClosureReason, &ticket.DisplayStatus, &ticket.RequesterEmail, &ticket.FirstResponseDueAt, &ticket.ResolutionDueAt, &ticket.AssetID, &assetRaw, &traceRaw,
 	)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "ticket not found")
 		return
 	}
+	ticket.Asset = parseTicketAsset(assetRaw)
 	if len(traceRaw) > 0 {
 		ticket.AITrace = json.RawMessage(traceRaw)
 	}

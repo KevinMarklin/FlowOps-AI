@@ -142,21 +142,92 @@ func (h *TicketsHandler) TicketWorkflows(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if r.Method == "GET" {
-		rows, err := h.db.Query(r.Context(), `SELECT r.id,r.definition_id,r.state,r.created_at,r.deadline,COALESCE((SELECT jsonb_agg(jsonb_build_object('id',s.node_id,'state',s.state,'attempts',s.attempts,'error',s.error) ORDER BY s.node_id) FROM workflow_steps s WHERE s.run_id=r.id),'[]') FROM workflow_runs r WHERE r.tenant_id=$1 AND r.ticket_id=$2 ORDER BY r.created_at DESC LIMIT 30`, p.TenantID, id)
+		rows, err := h.db.Query(r.Context(), `SELECT r.id,r.definition_id,COALESCE(NULLIF(r.definition->>'name',''),wd.name,r.definition_id),r.definition,COALESCE(wd.definition,'{}'::jsonb),r.state,r.created_at,r.deadline,COALESCE((SELECT jsonb_agg(jsonb_build_object('id',s.node_id,'state',s.state,'attempts',s.attempts,'error',s.error) ORDER BY s.node_id) FROM workflow_steps s WHERE s.run_id=r.id),'[]') FROM workflow_runs r LEFT JOIN workflow_definitions wd ON wd.tenant_id=r.tenant_id AND wd.id=r.definition_id WHERE r.tenant_id=$1 AND r.ticket_id=$2 ORDER BY r.created_at DESC LIMIT 30`, p.TenantID, id)
 		if err != nil {
 			writeError(w, 503, "Не удалось загрузить выполнение")
 			return
 		}
 		defer rows.Close()
+		type workflowNodeMeta struct {
+			ID    string   `json:"id"`
+			Kind  string   `json:"kind"`
+			Title string   `json:"title"`
+			After []string `json:"after"`
+		}
 		items := []map[string]any{}
 		for rows.Next() {
-			var run, definition, state string
+			var run, definitionID, definitionName, state string
 			var created, deadline any
-			var raw []byte
-			if err = rows.Scan(&run, &definition, &state, &created, &deadline, &raw); err != nil {
+			var runDefRaw, catalogDefRaw, stepsRaw []byte
+			if err = rows.Scan(&run, &definitionID, &definitionName, &runDefRaw, &catalogDefRaw, &state, &created, &deadline, &stepsRaw); err != nil {
 				break
 			}
-			items = append(items, map[string]any{"id": run, "definition_id": definition, "state": state, "created_at": created, "deadline": deadline, "steps": json.RawMessage(raw)})
+			var def workflows.Definition
+			_ = json.Unmarshal(runDefRaw, &def)
+			if len(def.Nodes) == 0 && len(catalogDefRaw) > 2 {
+				_ = json.Unmarshal(catalogDefRaw, &def)
+			}
+			if strings.TrimSpace(def.Name) != "" {
+				definitionName = strings.TrimSpace(def.Name)
+			}
+			nodes := make([]workflowNodeMeta, 0, len(def.Nodes))
+			nodeByID := make(map[string]workflowNodeMeta, len(def.Nodes))
+			for _, n := range def.Nodes {
+				after := n.After
+				if after == nil {
+					after = []string{}
+				}
+				meta := workflowNodeMeta{
+					ID:    n.ID,
+					Kind:  n.Kind,
+					Title: n.Title,
+					After: after,
+				}
+				nodes = append(nodes, meta)
+				nodeByID[n.ID] = meta
+			}
+			var rawSteps []map[string]any
+			_ = json.Unmarshal(stepsRaw, &rawSteps)
+			stepByID := make(map[string]map[string]any, len(rawSteps))
+			for _, step := range rawSteps {
+				stepID, _ := step["id"].(string)
+				if meta, found := nodeByID[stepID]; found {
+					step["title"] = meta.Title
+					step["kind"] = meta.Kind
+					step["after"] = meta.After
+				} else {
+					step["after"] = []string{}
+				}
+				stepByID[stepID] = step
+			}
+			orderedSteps := make([]map[string]any, 0, len(rawSteps))
+			added := map[string]bool{}
+			for _, n := range nodes {
+				if step, ok := stepByID[n.ID]; ok {
+					orderedSteps = append(orderedSteps, step)
+					added[n.ID] = true
+				}
+			}
+			for _, step := range rawSteps {
+				stepID, _ := step["id"].(string)
+				if !added[stepID] {
+					orderedSteps = append(orderedSteps, step)
+				}
+			}
+			items = append(items, map[string]any{
+				"id":              run,
+				"definition_id":   definitionID,
+				"definition_name": definitionName,
+				"definition": map[string]any{
+					"id":    definitionID,
+					"name":  definitionName,
+					"nodes": nodes,
+				},
+				"state":      state,
+				"created_at": created,
+				"deadline":   deadline,
+				"steps":      orderedSteps,
+			})
 		}
 		if err != nil || rows.Err() != nil {
 			writeError(w, 503, "Не удалось прочитать выполнение")

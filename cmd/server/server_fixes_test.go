@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	documentation "flowops-ai/docs"
 )
 
 func TestHealthHandlerOKAndDegraded(t *testing.T) {
@@ -55,11 +57,33 @@ func TestSecurityHeadersMiddleware(t *testing.T) {
 		}
 	}
 
-	// Documentation preserves its own sandbox/page behavior without forced CSP overwrite.
-	wd := httptest.NewRecorder()
-	handler.ServeHTTP(wd, httptest.NewRequest("GET", "/documentation/overview", nil))
-	if wd.Header().Get("Content-Security-Policy") != "" {
-		t.Fatalf("unexpected CSP overwrite on /documentation: %q", wd.Header().Get("Content-Security-Policy"))
+	// Documentation and license routes also receive a safe Content-Security-Policy header.
+	for _, docPath := range []string{"/documentation/overview", "/license", "/license/"} {
+		wd := httptest.NewRecorder()
+		handler.ServeHTTP(wd, httptest.NewRequest("GET", docPath, nil))
+		if !strings.Contains(wd.Header().Get("Content-Security-Policy"), "default-src 'self'") {
+			t.Fatalf("missing safe CSP on %s: %q", docPath, wd.Header().Get("Content-Security-Policy"))
+		}
+	}
+}
+
+func TestResolveEnvChannelTenant(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("FLOWOPS_ENV_CHANNEL_TENANT", "")
+	t.Setenv("FLOWOPS_DEMO_MODE", "false")
+	if got := resolveEnvChannelTenant(ctx, func(context.Context, string) bool { return true }); got != "default" {
+		t.Fatalf("expected default when demo mode off, got %q", got)
+	}
+	t.Setenv("FLOWOPS_DEMO_MODE", "true")
+	if got := resolveEnvChannelTenant(ctx, func(_ context.Context, id string) bool { return id == "ws_fa_demo" }); got != "ws_fa_demo" {
+		t.Fatalf("expected ws_fa_demo when demo mode on and workspace exists, got %q", got)
+	}
+	if got := resolveEnvChannelTenant(ctx, func(context.Context, string) bool { return false }); got != "default" {
+		t.Fatalf("expected default when ws_fa_demo missing, got %q", got)
+	}
+	t.Setenv("FLOWOPS_ENV_CHANNEL_TENANT", "ws_custom")
+	if got := resolveEnvChannelTenant(ctx, func(context.Context, string) bool { return true }); got != "ws_custom" {
+		t.Fatalf("expected explicit env tenant override, got %q", got)
 	}
 }
 
@@ -90,6 +114,23 @@ func TestSectionRoutesTrailingSlashAndNumericTicketID(t *testing.T) {
 		mux.ServeHTTP(w, httptest.NewRequest("GET", badPath, nil))
 		if w.Code != http.StatusNotFound {
 			t.Fatalf("expected 404 for %s, got %d", badPath, w.Code)
+		}
+	}
+
+	// Verify /license and /license/ both return 200 with Apache license text.
+	documentation.Register(mux, "LICENSE")
+	mux.HandleFunc("GET /license/{$}", func(w http.ResponseWriter, r *http.Request) {
+		cloned := r.Clone(r.Context())
+		u := *r.URL
+		u.Path = "/license"
+		cloned.URL = &u
+		mux.ServeHTTP(w, cloned)
+	})
+	for _, licPath := range []string{"/license", "/license/"} {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("GET", licPath, nil))
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Apache License") {
+			t.Fatalf("expected 200 Apache License for %s, got %d", licPath, w.Code)
 		}
 	}
 }

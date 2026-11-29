@@ -85,15 +85,32 @@ var telegramUsername = regexp.MustCompile(`^[A-Za-z0-9_]{5,32}$`)
 func (h *BotLinksHandler) telegramURL(ctx context.Context, tenant string, code string) string {
 	var username string
 	var custom bool
-	// Never send an employee to the shared bot if their company has its own bot.
+	// Prefer the tenant's auto-resolved or saved channel_metadata->'telegram'->>'bot_username'
+	// first. Never send an employee to a shared bot if their company has its own bot.
 	err := h.db.QueryRow(ctx, `SELECT COALESCE(channel_metadata->'telegram'->>'bot_username',''),COALESCE(channel_config->>'telegram_token','')<>'' FROM app_settings WHERE tenant_id=$1 AND id=TRUE`, tenant).Scan(&username, &custom)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return ""
 	}
+	username = strings.TrimPrefix(strings.TrimSpace(username), "@")
 	if username == "" && !custom {
-		username = strings.TrimSpace(os.Getenv("FLOWOPS_TELEGRAM_BOT_USERNAME"))
+		envTenant := strings.TrimSpace(os.Getenv("FLOWOPS_ENV_CHANNEL_TENANT"))
+		if envTenant == "" && strings.EqualFold(strings.TrimSpace(os.Getenv("FLOWOPS_DEMO_MODE")), "true") {
+			var demoExists bool
+			if h.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM workspaces WHERE tenant_id='ws_fa_demo')`).Scan(&demoExists) == nil && demoExists {
+				envTenant = "ws_fa_demo"
+			}
+		}
+		if envTenant == "" {
+			envTenant = "default"
+		}
+		if envTenant != tenant {
+			_ = h.db.QueryRow(ctx, `SELECT COALESCE(channel_metadata->'telegram'->>'bot_username','') FROM app_settings WHERE tenant_id=$1 AND id=TRUE`, envTenant).Scan(&username)
+			username = strings.TrimPrefix(strings.TrimSpace(username), "@")
+		}
 	}
-	username = strings.TrimPrefix(username, "@")
+	if username == "" && !custom {
+		username = strings.TrimPrefix(strings.TrimSpace(os.Getenv("FLOWOPS_TELEGRAM_BOT_USERNAME")), "@")
+	}
 	if !telegramUsername.MatchString(username) {
 		return ""
 	}

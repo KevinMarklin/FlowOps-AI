@@ -16,9 +16,10 @@ type ChannelManager struct {
 		Info(string, ...any)
 		Error(string, ...any)
 	}
-	statusUpdate func(string, string, string, string)
-	mu           sync.Mutex
-	workers      map[string]context.CancelFunc
+	statusUpdate   func(string, string, string, string)
+	metadataUpdate func(string, string, map[string]string)
+	mu             sync.Mutex
+	workers        map[string]context.CancelFunc
 }
 
 func NewManager(root context.Context, ingest IngestFunc, logger interface {
@@ -39,6 +40,11 @@ func (m *ChannelManager) WithEmployeeTickets(service EmployeeTickets) *ChannelMa
 	return m
 }
 
+func (m *ChannelManager) WithMetadataUpdate(update func(string, string, map[string]string)) *ChannelManager {
+	m.metadataUpdate = update
+	return m
+}
+
 // Configure replaces only the workers belonging to tenant. Each channel has
 // its own cancellation scope so one channel can be stopped independently.
 func (m *ChannelManager) Configure(tenant string, cfg Config) {
@@ -49,13 +55,16 @@ func (m *ChannelManager) Configure(tenant string, cfg Config) {
 	if m.statusUpdate != nil {
 		cfg.StatusUpdate = func(channel, status, lastError string) { m.statusUpdate(tenant, channel, status, lastError) }
 	}
+	if m.metadataUpdate != nil {
+		cfg.MetadataUpdate = func(channel string, fields map[string]string) { m.metadataUpdate(tenant, channel, fields) }
+	}
 	m.StopTenant(tenant)
 	if cfg.BuilderConfig == nil {
 		cfg.BuilderConfig = func(context.Context) (settings.BuilderConfig, error) { return settings.DefaultBuilderConfig(), nil }
 	}
 	if strings.TrimSpace(cfg.TelegramToken) != "" {
 		m.start(tenant, "telegram", func(ctx context.Context) {
-			runTelegram(ctx, tenant, cfg.TelegramToken, cfg.BuilderConfig, cfg.StatusUpdate, m.ingest, m.logger, m.employeeTickets)
+			runTelegramWithMetadata(ctx, tenant, cfg.TelegramToken, cfg.BuilderConfig, cfg.StatusUpdate, cfg.MetadataUpdate, m.ingest, m.logger, m.employeeTickets)
 		})
 	}
 	if strings.TrimSpace(cfg.MaxToken) != "" {
@@ -74,6 +83,9 @@ func (m *ChannelManager) ConfigureChannel(tenant, channel string, cfg Config) {
 	if m.statusUpdate != nil {
 		cfg.StatusUpdate = func(ch, status, lastError string) { m.statusUpdate(tenant, ch, status, lastError) }
 	}
+	if m.metadataUpdate != nil {
+		cfg.MetadataUpdate = func(ch string, fields map[string]string) { m.metadataUpdate(tenant, ch, fields) }
+	}
 	m.Stop(tenant, channel)
 	if cfg.BuilderConfig == nil {
 		cfg.BuilderConfig = func(context.Context) (settings.BuilderConfig, error) { return settings.DefaultBuilderConfig(), nil }
@@ -82,7 +94,7 @@ func (m *ChannelManager) ConfigureChannel(tenant, channel string, cfg Config) {
 	case "telegram":
 		if strings.TrimSpace(cfg.TelegramToken) != "" {
 			m.start(tenant, channel, func(ctx context.Context) {
-				runTelegram(ctx, tenant, cfg.TelegramToken, cfg.BuilderConfig, cfg.StatusUpdate, m.ingest, m.logger, m.employeeTickets)
+				runTelegramWithMetadata(ctx, tenant, cfg.TelegramToken, cfg.BuilderConfig, cfg.StatusUpdate, cfg.MetadataUpdate, m.ingest, m.logger, m.employeeTickets)
 			})
 		}
 	case "max":

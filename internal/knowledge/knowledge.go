@@ -437,11 +437,37 @@ func (b *Base) FindCandidates(text, department string) []ScoredDocument {
 			continue
 		}
 		score := 0
-		if matchesBuiltinTopic(document.Filename, query) && (!isDefinitionRequest(query) || explainsRequestedTopic(document, query, queryWords)) {
-			for _, term := range append(append([]string{}, document.Keywords...), strings.Fields(strings.ToLower(document.Title))...) {
-				term = strings.Trim(term, ".,!?():;\"'")
-				if len([]rune(term)) >= 3 && !isStopWord(term) && matchesTerm(query, queryWords, strings.ToLower(term)) {
-					score++
+		if matchesBuiltinTopic(document.Filename, query) && !hasTopicConflict(document, query) && (!isDefinitionRequest(query) || explainsRequestedTopic(document, query, queryWords)) {
+			matched := map[string]bool{}
+			for _, rawTerm := range document.Keywords {
+				term := strings.Trim(strings.ToLower(strings.TrimSpace(rawTerm)), ".,!?():;\"'")
+				if len([]rune(term)) < 3 || isStopWord(term) || matched[term] {
+					continue
+				}
+				if matchesTerm(query, queryWords, term) {
+					matched[term] = true
+					switch {
+					case strings.ContainsAny(term, " -"):
+						score += 4
+					case isGenericTopicWord(term):
+						score++
+					default:
+						score += 3
+					}
+				}
+			}
+			for _, rawTerm := range strings.Fields(strings.ToLower(document.Title)) {
+				term := strings.Trim(rawTerm, ".,!?():;\"'—–-")
+				if len([]rune(term)) < 3 || isStopWord(term) || matched[term] {
+					continue
+				}
+				if matchesTerm(query, queryWords, term) {
+					matched[term] = true
+					if isGenericTopicWord(term) {
+						score++
+					} else {
+						score += 2
+					}
 				}
 			}
 		}
@@ -456,10 +482,29 @@ func matchesTerm(query string, words []string, term string) bool {
 	if strings.Contains(query, term) {
 		return true
 	}
-	// Inflections should not make «справку» invisible to a «справка» rule.
-	// Phrase keywords still require the whole phrase, not one generic word.
+	// Phrase keywords require every significant word in the phrase to match
+	// (supporting Russian inflections like «справку ... для военкомата»),
+	// never matching on a single generic word alone.
 	if strings.ContainsAny(term, " -_/") {
-		return false
+		parts := strings.FieldsFunc(term, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+		significant := 0
+		for _, part := range parts {
+			if len([]rune(part)) < 3 || isStopWord(part) {
+				continue
+			}
+			significant++
+			if !matchesSingleWord(query, words, part) {
+				return false
+			}
+		}
+		return significant >= 2
+	}
+	return matchesSingleWord(query, words, term)
+}
+
+func matchesSingleWord(query string, words []string, term string) bool {
+	if strings.Contains(query, term) {
+		return true
 	}
 	stem := russianStem(term)
 	if stem == term && len([]rune(term)) < 5 {
@@ -471,6 +516,27 @@ func matchesTerm(query string, words []string, term string) bool {
 		}
 	}
 	return false
+}
+
+func hasTopicConflict(doc Document, query string) bool {
+	militaryQuery := strings.Contains(query, "военком") || strings.Contains(query, "воинск") || strings.Contains(query, "комиссариат")
+	if !militaryQuery {
+		return false
+	}
+	docMeta := strings.ToLower(doc.Title + " " + strings.Join(doc.Keywords, " "))
+	docIsMilitary := strings.Contains(docMeta, "военком") || strings.Contains(docMeta, "воинск") || strings.Contains(docMeta, "комиссариат")
+	docIsStudyCert := strings.Contains(docMeta, "справ") && strings.Contains(docMeta, "обуч")
+	return docIsStudyCert && !docIsMilitary
+}
+
+func isGenericTopicWord(term string) bool {
+	stem := russianStem(strings.ToLower(strings.TrimSpace(term)))
+	switch stem {
+	case "справк", "обучен", "аудитори", "кабинет", "ноутбук", "компьютер", "телефон", "устройств", "заявк", "оформлен", "подключен", "университет", "финуниверситет", "кампус", "корпус", "работ", "сотрудник", "студент", "доступ", "систем", "портал":
+		return true
+	default:
+		return false
+	}
 }
 
 func russianStem(word string) string {
@@ -501,7 +567,7 @@ func matchesBuiltinTopic(filename, query string) bool {
 	case "fa_military_certificate.md":
 		return strings.Contains(query, "военком") || strings.Contains(query, "воинск")
 	case "fa_wifi.md":
-		return strings.Contains(query, "wi-fi") || strings.Contains(query, "wifi") || strings.Contains(query, "вайфай") || strings.Contains(query, "вай-фай")
+		return strings.Contains(query, "wi-fi") || strings.Contains(query, "wifi") || strings.Contains(query, "вайфай") || strings.Contains(query, "вай-фай") || strings.Contains(query, "беспроводн") || strings.Contains(query, "интернет") || strings.Contains(query, "роутер")
 	case "fa_portal_password.md":
 		return (strings.Contains(query, "парол") || strings.Contains(query, "доступ") || strings.Contains(query, "войти") || strings.Contains(query, "вход")) && (strings.Contains(query, "лк") || strings.Contains(query, "кабинет") || strings.Contains(query, "портал"))
 	case "fa_business_trip.md":

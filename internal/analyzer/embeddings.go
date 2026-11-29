@@ -62,7 +62,8 @@ func (c *embeddingCache) put(key embeddingCacheKey, vec []float64) {
 }
 
 func (a *Analyzer) embeddingsEnabled(ctx context.Context, rawText string) (string, string, bool) {
-	if strings.EqualFold(strings.TrimSpace(os.Getenv("FLOWOPS_HYBRID_SEARCH")), "false") {
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("FLOWOPS_HYBRID_SEARCH")), "false") ||
+		strings.EqualFold(strings.TrimSpace(os.Getenv("FLOWOPS_AI_EMBEDDINGS")), "false") {
 		return "", "", false
 	}
 	if !providerAllowed("yandex") {
@@ -175,44 +176,76 @@ func (a *Analyzer) findRelevantHybrid(ctx context.Context, base *knowledge.Base,
 	if a.embCache == nil {
 		a.embCache = newEmbeddingCache(500)
 	}
-	embCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	embCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
-	maskedQuery := security.MaskPII(rawText).MaskedText
-	queryVec, err := a.fetchYandexEmbedding(embCtx, apiKey, folder, "text-search-query/latest", maskedQuery)
-	if err != nil {
-		return lexicalBest
-	}
 	maxCandidates := len(candidates)
 	if maxCandidates > 20 {
 		maxCandidates = 20
 	}
+	maskedQuery := security.MaskPII(rawText).MaskedText
+	docVecs := make([][]float64, maxCandidates)
+	var (
+		queryVec []float64
+		queryErr error
+		wg       sync.WaitGroup
+	)
+	sem := make(chan struct{}, 6)
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		sem <- struct{}{}
+		defer func() { <-sem }()
+		queryVec, queryErr = a.fetchYandexEmbedding(embCtx, apiKey, folder, "text-search-query/latest", maskedQuery)
+	}()
+
+	for i := 0; i < maxCandidates; i++ {
+		doc := candidates[i].Document
+		cacheKey := embeddingCacheKey{articleID: doc.Filename, updatedAt: doc.UpdatedAt.UnixNano()}
+		if cached, ok := a.embCache.get(cacheKey); ok {
+			docVecs[i] = cached
+			continue
+		}
+		wg.Add(1)
+		go func(idx int, d knowledge.Document, key embeddingCacheKey) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-embCtx.Done():
+				return
+			}
+			docText := strings.TrimSpace(d.Title + "\n" + strings.Join(d.Keywords, ", ") + "\n" + d.Content)
+			vec, err := a.fetchYandexEmbedding(embCtx, apiKey, folder, "text-search-doc/latest", docText)
+			if err != nil {
+				return
+			}
+			a.embCache.put(key, vec)
+			docVecs[idx] = vec
+		}(i, doc, cacheKey)
+	}
+	wg.Wait()
+	if queryErr != nil || len(queryVec) == 0 {
+		return lexicalBest
+	}
+
 	bestIdx := -1
 	bestCombined := 0.0
 	for i := 0; i < maxCandidates; i++ {
-		if embCtx.Err() != nil {
-			return lexicalBest
-		}
-		doc := candidates[i].Document
-		cacheKey := embeddingCacheKey{articleID: doc.Filename, updatedAt: doc.UpdatedAt.UnixNano()}
-		docVec, ok := a.embCache.get(cacheKey)
-		if !ok {
-			docText := strings.TrimSpace(doc.Title + "\n" + strings.Join(doc.Keywords, ", ") + "\n" + doc.Content)
-			docVec, err = a.fetchYandexEmbedding(embCtx, apiKey, folder, "text-search-doc/latest", docText)
-			if err != nil {
-				return lexicalBest
-			}
-			a.embCache.put(cacheKey, docVec)
+		docVec := docVecs[i]
+		if len(docVec) == 0 {
+			continue
 		}
 		sim := cosineSimilarity(queryVec, docVec)
 		lexScore := candidates[i].Score
-		if lexScore == 0 && sim < 0.62 {
+		if lexScore == 0 && sim < 0.48 {
 			continue
 		}
 		normLex := 0.0
 		if lexicalMaxScore > 0 {
 			normLex = float64(lexScore) / float64(lexicalMaxScore)
 		}
-		combined := 0.65*sim + 0.35*normLex
+		combined := 0.82*sim + 0.18*normLex
 		if lexScore == 0 {
 			combined = sim
 		}

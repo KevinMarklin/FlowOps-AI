@@ -254,11 +254,8 @@ func TestAnalyzeSendsMaskedTextToGeminiAndUnmasksSummary(t *testing.T) {
 	t.Setenv("AI_API_KEY", "")
 	t.Setenv("AI_GOOGLE_BASE_URL", server.URL)
 	result := newLegacyAnalyzer(base).Analyze(context.Background(), "Пишите ivanov@example.ru, телефон +7 999 123-45-67")
-	if !strings.Contains(result.ExtractedSummary, "ivanov@example.ru") || !strings.Contains(result.ExtractedSummary, "+7 999 123-45-67") || result.PIIMaskedCount != 2 {
-		t.Fatalf("PII was not restored or counted: %#v", result)
-	}
-	if !strings.Contains(result.ExtractedSummary, "ivanov@example.ru") {
-		t.Fatal("email placeholder not restored")
+	if strings.Contains(result.ExtractedSummary, "ivanov@example.ru") || strings.Contains(result.ExtractedSummary, "+7 999 123-45-67") || !strings.Contains(result.ExtractedSummary, "[EMAIL_1]") || !strings.Contains(result.ExtractedSummary, "[PHONE_1]") || result.PIIMaskedCount != 2 {
+		t.Fatalf("PII leaked into summary or was not counted: %#v", result)
 	}
 	if strings.Contains(security.MaskPII("email ivanov@example.ru").MaskedText, "ivanov@example.ru") {
 		t.Fatal("email masking regression")
@@ -284,8 +281,8 @@ func TestAnalyzeDoesNotSendSenderEmailToGemini(t *testing.T) {
 	t.Setenv("AI_API_KEY", "")
 	t.Setenv("AI_GOOGLE_BASE_URL", server.URL)
 	result := newLegacyAnalyzer(base).Analyze(context.Background(), "Вопрос от sender.private@example.ru")
-	if !strings.Contains(result.ExtractedSummary, "sender.private@example.ru") || result.PIIMaskedCount != 1 {
-		t.Fatalf("expected sender value restored for display: %#v", result)
+	if strings.Contains(result.ExtractedSummary, "sender.private@example.ru") || !strings.Contains(result.ExtractedSummary, "[EMAIL_1]") || result.PIIMaskedCount != 1 {
+		t.Fatalf("expected summary to stay masked and PII count preserved: %#v", result)
 	}
 }
 
@@ -299,8 +296,8 @@ func TestHeuristicFallbackReturnsPIIMetrics(t *testing.T) {
 	t.Setenv("GEMINI_API_KEY", "")
 	t.Setenv("AI_API_KEY", "")
 	result := newLegacyAnalyzer(base).Analyze(context.Background(), "Иванов Иван Иванович звонит по номеру 8 (999) 123-45-67")
-	if result.PIIMaskedCount != 0 || len(result.PIIMaskedTypes) < 1 || !strings.Contains(strings.Join(result.PIIMaskedTypes, ","), "ФИО") || !strings.Contains(result.ExtractedSummary, "Иванов Иван Иванович") {
-		t.Fatalf("heuristic path did not return restored PII metrics: %#v", result)
+	if result.PIIMaskedCount != 2 || len(result.PIIMaskedTypes) < 2 || !strings.Contains(strings.Join(result.PIIMaskedTypes, ","), "ФИО") || strings.Contains(result.ExtractedSummary, "Иванов Иван Иванович") || strings.Contains(result.ExtractedSummary, "123-45-67") {
+		t.Fatalf("heuristic path lost PII metrics or leaked raw PII into summary: %#v", result)
 	}
 }
 
@@ -372,7 +369,7 @@ func TestGigaChatOAuthCachingAndCompletionParsing(t *testing.T) {
 	a := newLegacyAnalyzer(base)
 	for i := 0; i < 2; i++ {
 		result := a.Analyze(context.Background(), "Заявка от ivanov@example.ru, телефон +7 (999) 123-45-67")
-		if result.Department != "Billing" || result.Priority != "medium" || !strings.Contains(result.ExtractedSummary, "ivanov@example.ru") || !strings.Contains(result.ExtractedSummary, "+7 (999) 123-45-67") || result.PIIMaskedCount != 2 || result.RAGAnswer != nil {
+		if result.Department != "Billing" || result.Priority != "medium" || strings.Contains(result.ExtractedSummary, "ivanov@example.ru") || strings.Contains(result.ExtractedSummary, "+7 (999) 123-45-67") || !strings.Contains(result.ExtractedSummary, "[EMAIL_1]") || result.PIIMaskedCount != 2 || result.RAGAnswer != nil {
 			t.Fatalf("unexpected GigaChat result: %#v", result)
 		}
 	}

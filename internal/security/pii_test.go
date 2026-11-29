@@ -84,3 +84,29 @@ func TestMaskPIIMultipleEmailsHaveIndependentIndexes(t *testing.T) {
 		t.Fatalf("unmask mismatch: %q", got)
 	}
 }
+
+func TestMaskPIIObliqueCaseRussianFIO(t *testing.T) {
+	cases := []struct {
+		input string
+		fio   string
+	}{
+		{"Прошу оформить пропуск Иванову Петру Сергеевичу в корпус 4.", "Иванову Петру Сергеевичу"},
+		{"Заявление от Петрова Ивана Сергеевича принято в деканат.", "Петрова Ивана Сергеевича"},
+		{"Направить справку Смирновой Анне Сергеевне на подпись.", "Смирновой Анне Сергеевне"},
+		{"Согласовано со Смирновой Анной Сергеевной вчера.", "Смирновой Анной Сергеевной"},
+	}
+	for _, tc := range cases {
+		res := MaskPII(tc.input)
+		if res.MaskedCount != 1 || !strings.Contains(res.MaskedText, "[PERSON_1]") || strings.Contains(res.MaskedText, tc.fio) {
+			t.Fatalf("failed to mask oblique FIO %q: %+v", tc.fio, res)
+		}
+		if restored := UnmaskPII(res.MaskedText, res.Replacements); restored != tc.input {
+			t.Fatalf("roundtrip mismatch: got %q want %q", restored, tc.input)
+		}
+	}
+	// Non-person capitalized 3-word phrases must NOT trigger PERSON masking.
+	nonPerson := "Обращение в Финансовый Университет России по доступу."
+	if res := MaskPII(nonPerson); res.MaskedCount != 0 {
+		t.Fatalf("false positive PERSON match: %+v", res)
+	}
+}
