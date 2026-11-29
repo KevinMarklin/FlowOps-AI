@@ -206,9 +206,10 @@ func operatorUnauthorized(w http.ResponseWriter) {
 }
 
 type WorkspaceHandler struct {
-	db      *pgxpool.Pool
-	mu      sync.Mutex
-	windows map[string]workspaceRateWindow
+	db             *pgxpool.Pool
+	activeChannels func(context.Context, string) []string
+	mu             sync.Mutex
+	windows        map[string]workspaceRateWindow
 }
 type workspaceRateWindow struct {
 	started time.Time
@@ -217,6 +218,66 @@ type workspaceRateWindow struct {
 
 func NewWorkspaceHandler(db *pgxpool.Pool) *WorkspaceHandler {
 	return &WorkspaceHandler{db: db, windows: make(map[string]workspaceRateWindow)}
+}
+
+func (h *WorkspaceHandler) WithActiveChannels(loader func(context.Context, string) []string) *WorkspaceHandler {
+	h.activeChannels = loader
+	return h
+}
+
+func (h *WorkspaceHandler) tenantActiveChannels(ctx context.Context, tenant string) []string {
+	enabled := map[string]bool{"Web": true}
+	if h.activeChannels != nil {
+		for _, ch := range h.activeChannels(ctx, tenant) {
+			switch strings.ToLower(strings.TrimSpace(ch)) {
+			case "web":
+				enabled["Web"] = true
+			case "telegram":
+				enabled["Telegram"] = true
+			case "max":
+				enabled["MAX"] = true
+			case "email":
+				enabled["Email"] = true
+			}
+		}
+	}
+	if h.db != nil {
+		var configRaw, metadataRaw []byte
+		if h.db.QueryRow(ctx, `SELECT channel_config,channel_metadata FROM app_settings WHERE tenant_id=$1 AND id=TRUE`, tenant).Scan(&configRaw, &metadataRaw) == nil {
+			values := map[string]string{}
+			if len(configRaw) > 0 {
+				_ = json.Unmarshal(configRaw, &values)
+				values = OpenChannelConfig(tenant, values)
+			}
+			if strings.TrimSpace(values["telegram_token"]) != "" {
+				enabled["Telegram"] = true
+			}
+			if strings.TrimSpace(values["max_token"]) != "" {
+				enabled["MAX"] = true
+			}
+			if strings.TrimSpace(values["mail_user"]) != "" && strings.TrimSpace(values["mail_imap_host"]) != "" && strings.TrimSpace(values["mail_smtp_host"]) != "" {
+				enabled["Email"] = true
+			}
+			metadata := map[string]map[string]string{}
+			if len(metadataRaw) > 0 && json.Unmarshal(metadataRaw, &metadata) == nil {
+				for key, label := range map[string]string{"telegram": "Telegram", "max": "MAX", "email": "Email"} {
+					if m, ok := metadata[key]; ok {
+						st := strings.ToLower(strings.TrimSpace(m["status"]))
+						if st == "connected" || st == "warning" {
+							enabled[label] = true
+						}
+					}
+				}
+			}
+		}
+	}
+	out := []string{"Web"}
+	for _, label := range []string{"Telegram", "MAX", "Email"} {
+		if enabled[label] {
+			out = append(out, label)
+		}
+	}
+	return out
 }
 
 func (h *WorkspaceHandler) Me(w http.ResponseWriter, r *http.Request) {
@@ -246,8 +307,9 @@ func (h *WorkspaceHandler) Me(w http.ResponseWriter, r *http.Request) {
 		ingestError(w, 500, "Не удалось загрузить настройки организации")
 		return
 	}
+	activeChannels := h.tenantActiveChannels(r.Context(), tenant)
 	if p, ok := CurrentPrincipal(r.Context()); ok && p.Role != "admin" {
-		roleJSON(w, 200, map[string]any{"tenant_id": tenant, "name": name, "organization": organization, "departments": config.Departments, "user": p})
+		roleJSON(w, 200, map[string]any{"tenant_id": tenant, "name": name, "organization": organization, "departments": config.Departments, "active_channels": activeChannels, "user": p})
 		return
 	}
 	var tickets, kb int
@@ -259,7 +321,7 @@ func (h *WorkspaceHandler) Me(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	_ = json.NewEncoder(w).Encode(map[string]any{"tenant_id": tenant, "name": name, "organization": organization, "departments": config.Departments, "is_empty": tickets == 0 && kb == 0, "user": currentUser(r.Context())})
+	_ = json.NewEncoder(w).Encode(map[string]any{"tenant_id": tenant, "name": name, "organization": organization, "departments": config.Departments, "active_channels": activeChannels, "is_empty": tickets == 0 && kb == 0, "user": currentUser(r.Context())})
 }
 
 // Registration is public: expire old entries and cap distinct IPs so spoofed or

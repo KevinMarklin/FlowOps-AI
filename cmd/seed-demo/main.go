@@ -278,6 +278,9 @@ func SeedDemo(ctx context.Context, pool *pgxpool.Pool, demoOneCURL string) (Seed
 	if err := seedWorkspaceAndSettings(ctx, tx); err != nil {
 		return SeedSummary{}, err
 	}
+	if err := seedTicketForm(ctx, tx); err != nil {
+		return SeedSummary{}, err
+	}
 	if err := seedMembersAndUnits(ctx, tx); err != nil {
 		return SeedSummary{}, err
 	}
@@ -308,6 +311,9 @@ func SeedDemo(ctx context.Context, pool *pgxpool.Pool, demoOneCURL string) (Seed
 	}
 
 	if err := seedWorkflow(ctx, tx, workflowTicketID, now); err != nil {
+		return SeedSummary{}, err
+	}
+	if err := seedReportTemplates(ctx, tx, now); err != nil {
 		return SeedSummary{}, err
 	}
 
@@ -399,6 +405,96 @@ func seedWorkspaceAndSettings(ctx context.Context, tx pgx.Tx) error {
 	`, demoTenantID, org.Builder.StartTemplate, builderRaw, platformRaw)
 	if err != nil {
 		return fmt.Errorf("upsert app_settings: %w", err)
+	}
+	return nil
+}
+
+type demoTaxonomyItem struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+type demoTicketForm struct {
+	Categories []demoTaxonomyItem `json:"categories"`
+	Fields     []any              `json:"fields"`
+}
+
+func demoTicketFormDefinition() demoTicketForm {
+	return demoTicketForm{
+		Categories: []demoTaxonomyItem{
+			{ID: "business_trip", Label: "Служебная командировка"},
+			{ID: "wifi", Label: "Wi-Fi и сеть кампуса"},
+			{ID: "portal_access", Label: "Доступ к ЛК и ЭИОС"},
+			{ID: "certificates", Label: "Справки и документы"},
+			{ID: "equipment", Label: "Оборудование и техника"},
+			{ID: "facilities", Label: "Помещения и АХО"},
+		},
+		Fields: []any{},
+	}
+}
+
+func seedTicketForm(ctx context.Context, tx pgx.Tx) error {
+	raw, err := json.Marshal(demoTicketFormDefinition())
+	if err != nil {
+		return fmt.Errorf("marshal ticket form definition: %w", err)
+	}
+	_, err = tx.Exec(ctx, `
+		INSERT INTO organization_ticket_forms(tenant_id, revision, definition)
+		VALUES($1, 1, $2::jsonb)
+		ON CONFLICT(tenant_id) DO UPDATE SET
+			definition = EXCLUDED.definition
+		WHERE organization_ticket_forms.revision = 1
+	`, demoTenantID, string(raw))
+	if err != nil {
+		return fmt.Errorf("upsert organization_ticket_forms: %w", err)
+	}
+	return nil
+}
+
+type demoReportTemplate struct {
+	ID           string
+	OwnerID      string
+	Name         string
+	Format       string
+	PeriodDays   int
+	IntervalDays int
+	Active       bool
+}
+
+func demoReportTemplates() []demoReportTemplate {
+	return []demoReportTemplate{
+		{
+			ID:           "rpt_fa_weekly_admin",
+			OwnerID:      memberAdminID,
+			Name:         "Еженедельный отчёт для проректора по цифровизации (PDF)",
+			Format:       "pdf",
+			PeriodDays:   7,
+			IntervalDays: 7,
+			Active:       false,
+		},
+		{
+			ID:           "rpt_fa_weekly_analyst",
+			OwnerID:      memberAnalystID,
+			Name:         "Еженедельный отчёт для проректора по цифровизации (PDF)",
+			Format:       "pdf",
+			PeriodDays:   7,
+			IntervalDays: 7,
+			Active:       false,
+		},
+	}
+}
+
+func seedReportTemplates(ctx context.Context, tx pgx.Tx, now time.Time) error {
+	nextRun := now.Add(7 * 24 * time.Hour).UTC()
+	for _, rpt := range demoReportTemplates() {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO report_schedules(tenant_id, id, owner_id, name, filters, format, period_days, interval_days, active, revision, next_run)
+			VALUES($1, $2, $3, $4, '{}'::jsonb, $5, $6, $7, $8, 1, $9)
+			ON CONFLICT(tenant_id, id) DO NOTHING
+		`, demoTenantID, rpt.ID, rpt.OwnerID, rpt.Name, rpt.Format, rpt.PeriodDays, rpt.IntervalDays, rpt.Active, nextRun)
+		if err != nil {
+			return fmt.Errorf("seed report template %s: %w", rpt.ID, err)
+		}
 	}
 	return nil
 }
@@ -536,7 +632,7 @@ func demoKBArticles() []demoKBArticle {
 			ID:         "fa_kb_wifi",
 			Department: "IT",
 			Title:      "Подключение к FA-WiFi в кампусе",
-			Keywords:   []string{"fa-wifi", "wi-fi", "wifi", "вайфай", "вай-фай", "сеть кампуса"},
+			Keywords:   []string{"fa-wifi", "wi-fi", "wifi", "вайфай", "вай-фай", "беспроводной интернет", "беспроводной", "интернет", "роутер", "сеть", "сеть кампуса"},
 			Content: strings.TrimSpace(`
 # Подключение к FA-WiFi в кампусе
 
@@ -578,7 +674,7 @@ func demoKBArticles() []demoKBArticle {
 			ID:         "fa_kb_military_cert",
 			Department: "HR",
 			Title:      "Справка для военкомата и воинский учёт — Финуниверситет",
-			Keywords:   []string{"военкомат", "военкомата", "воинский учет", "воинский учёт", "приложение 4", "военно-учетный стол"},
+			Keywords:   []string{"военкомат", "военкомата", "военный комиссариат", "воинский учёт", "воинский учет", "отсрочка", "справка для военкомата", "справка в военкомат", "приложение 4", "военно-учетный стол"},
 			Content: strings.TrimSpace(`
 # Справка для военкомата и воинский учёт — Финуниверситет
 
@@ -728,7 +824,10 @@ func ensureDemoTicket(ctx context.Context, tx pgx.Tx, spec demoTicketSpec, now t
 	var existingID int
 	err := tx.QueryRow(ctx, `SELECT ticket_id FROM ticket_requests WHERE tenant_id=$1 AND scope_hash=$2 AND key_hash=$3`, demoTenantID, seedScopeHash, keyHash).Scan(&existingID)
 	if err == nil {
-		// Ticket already seeded; if ai_trace column exists now (e.g. after PR #1 merged), backfill it idempotently.
+		// Ticket already seeded; backfill ai_trace and canonical channel idempotently.
+		if spec.Channel == "bot" {
+			_, _ = tx.Exec(ctx, `UPDATE tickets SET channel='bot' WHERE tenant_id=$1 AND id=$2 AND channel='telegram'`, demoTenantID, existingID)
+		}
 		if aiTraceType != "" && len(spec.AITraceSteps) > 0 {
 			if err := updateAITrace(ctx, tx, existingID, spec, aiTraceType); err != nil {
 				return 0, false, err
@@ -1347,7 +1446,7 @@ func buildDemoTickets() []demoTicketSpec {
 		{
 			Key: "demo-02", Subject: "Предупреждение о сертификате FA-WiFi на смартфоне",
 			RawText: "При подключении к FA-WiFi в корпусе на Кибальчича телефон пишет предупреждение о сертификате, можно ли его пропустить?",
-			Channel: "telegram", Department: "IT", Priority: "medium",
+			Channel: "bot", Department: "IT", Priority: "medium",
 			ExtractedSummary: "Вопрос по предупреждению сертификата в сети FA-WiFi.",
 			RAGAnswer:        wifiAnswer, Status: "auto_resolved", RequesterClosed: true,
 			DaysAgo: 12, HourOffset: 4, ResolveAfterMinutes: 5, RatingScore: 5,
@@ -1376,7 +1475,7 @@ func buildDemoTickets() []demoTicketSpec {
 		{
 			Key: "demo-05", Subject: "Не приходит письмо сброса пароля в ЛК студента",
 			RawText: "Нажала «Забыли пароль» в личном кабинете студента, но письмо не вижу. Как безопасно восстановить пароль портала?",
-			Channel: "telegram", Department: "IT", Priority: "low",
+			Channel: "bot", Department: "IT", Priority: "low",
 			ExtractedSummary: "Уточнение порядка восстановления пароля в ЛК студента.",
 			RAGAnswer:        portalAnswer, Status: "auto_resolved", RequesterClosed: true,
 			DaysAgo: 10, HourOffset: 5, ResolveAfterMinutes: 9, RatingScore: 5,
@@ -1404,7 +1503,7 @@ func buildDemoTickets() []demoTicketSpec {
 		{
 			Key: "demo-08", Subject: "Справка об обучении для работодателя через МФЦ",
 			RawText: "Нужна справка об обучении для работодателя. Обращаться в МФЦ или в Студенческий офис? Телефон для связи +7 926 111-22-33.",
-			Channel: "telegram", Department: "Academic", Priority: "low",
+			Channel: "bot", Department: "Academic", Priority: "low",
 			ExtractedSummary: "Уточнение канала заказа справки об обучении.",
 			RAGAnswer:        studyCertAnswer, Status: "auto_resolved", RequesterClosed: true,
 			DaysAgo: 8, HourOffset: 6, ResolveAfterMinutes: 6, RatingScore: 4,
@@ -1431,7 +1530,7 @@ func buildDemoTickets() []demoTicketSpec {
 		{
 			Key: "demo-11", Subject: "Постановка на воинский учёт первокурсника",
 			RawText: "Я Петров Алексей Иванович, поступил на 1 курс, куда обращаться по вопросу воинского учёта и справки в военкомат?",
-			Channel: "telegram", Department: "HR", Priority: "low",
+			Channel: "bot", Department: "HR", Priority: "low",
 			ExtractedSummary: "Навигация по постановке на воинский учёт в ВУС Финуниверситета.",
 			RAGAnswer:        militaryAnswer, Status: "auto_resolved", RequesterClosed: true,
 			DaysAgo: 7, HourOffset: 4, ResolveAfterMinutes: 8, RatingScore: 5,
@@ -1494,7 +1593,7 @@ func buildDemoTickets() []demoTicketSpec {
 		},
 		{
 			Key: "demo-18", Subject: "Ошибка SYNC-42 в ЭИОС при открытии зачётной ведомости",
-			RawText: sync42RawText, Channel: "telegram", Department: "IT", Priority: "medium",
+			RawText: sync42RawText, Channel: "bot", Department: "IT", Priority: "medium",
 			ExtractedSummary: "Не открывается зачётная ведомость в ЭИОС, код SYNC-42.",
 			OperatorReply:    sync42Reply, Status: "closed", RequesterClosed: true, AssigneeID: memberOperatorID,
 			DaysAgo: 4, HourOffset: 5, ResolveAfterMinutes: 40, WorkSeconds: 540,
@@ -1523,7 +1622,7 @@ func buildDemoTickets() []demoTicketSpec {
 		{
 			Key: "demo-21", Subject: "Нет доступа к курсу в Moodle после перевода между группами",
 			RawText: "После перевода в другую учебную группу в Moodle пропал доступ к курсу «Финансовый анализ» и заданиям семинара.",
-			Channel: "telegram", Department: "IT", Priority: "medium",
+			Channel: "bot", Department: "IT", Priority: "medium",
 			ExtractedSummary: "Рассинхронизация прав доступа в Moodle после перевода студента между группами.",
 			OperatorReply:    "Деканат подтвердил приказ о переводе, ДЦТ принудительно перепривязала учётную запись к новой группе в Moodle. Доступ к курсу восстановлен.",
 			Status:           "closed", RequesterClosed: true, AssigneeID: memberOperatorID,
@@ -1625,7 +1724,7 @@ func buildDemoTickets() []demoTicketSpec {
 		{
 			Key: "demo-29", Subject: "Оформление справки для налогового вычета за обучение",
 			RawText: taxCertRawText,
-			Channel: "telegram", Department: "Accounting", Priority: "medium",
+			Channel: "bot", Department: "Accounting", Priority: "medium",
 			ExtractedSummary: "Повторный запрос справки об оплате обучения для ФНС.",
 			RAGAnswer:        studyCertAnswer,
 			OperatorReply:    "Направили шаблон заявления на справку об оплате образовательных услуг для ФНС в УБУиО. Срок подготовки составляет до 10 рабочих дней.",

@@ -17,6 +17,7 @@ import (
 type Config struct {
 	TenantID       string
 	StatusUpdate   func(string, string, string)
+	MetadataUpdate func(string, map[string]string)
 	TelegramToken  string
 	MaxToken       string
 	MaxAPIURL      string
@@ -30,10 +31,15 @@ type Config struct {
 }
 
 // ForTenant applies saved workspace settings on top of defaults, allowing
-// process environment credentials only for the legacy default workspace.
+// process environment credentials only for the designated env channel tenant
+// (envConfig.TenantID, defaulting to "default").
 func ForTenant(tenant string, envConfig, emptyConfig Config, saved map[string]string) Config {
+	envTenant := strings.TrimSpace(envConfig.TenantID)
+	if envTenant == "" {
+		envTenant = "default"
+	}
 	config := emptyConfig
-	if tenant == "default" {
+	if tenant == envTenant {
 		config = envConfig
 	}
 	config.TenantID = tenant
@@ -61,6 +67,12 @@ func ForTenant(tenant string, envConfig, emptyConfig Config, saved map[string]st
 func (c Config) updateStatus(channel, status, lastError string) {
 	if c.StatusUpdate != nil {
 		c.StatusUpdate(channel, status, lastError)
+	}
+}
+
+func (c Config) updateMetadata(channel string, fields map[string]string) {
+	if c.MetadataUpdate != nil && len(fields) > 0 {
+		c.MetadataUpdate(channel, fields)
 	}
 }
 
@@ -145,7 +157,7 @@ func Start(ctx context.Context, cfg Config, ingest IngestFunc, logger interface 
 		logger.Info("channel status", "channel", "Telegram", "status", "disabled")
 	} else {
 		logger.Info("channel status", "channel", "Telegram", "status", "starting")
-		go runTelegram(ctx, cfg.TenantID, cfg.TelegramToken, cfg.BuilderConfig, cfg.StatusUpdate, ingest, logger)
+		go runTelegramWithMetadata(ctx, cfg.TenantID, cfg.TelegramToken, cfg.BuilderConfig, cfg.StatusUpdate, cfg.MetadataUpdate, ingest, logger)
 	}
 	if strings.TrimSpace(cfg.MaxToken) == "" {
 		logger.Info("channel status", "channel", "MAX", "status", "disabled")

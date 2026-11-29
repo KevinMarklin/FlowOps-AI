@@ -83,4 +83,37 @@ func TestDemoSpecsAndConfigsValid(t *testing.T) {
 	if workflowLinked != 1 {
 		t.Fatalf("expected 1 workflow-linked ticket, got %d", workflowLinked)
 	}
+
+	// Verify QA-09 seeded form categories include business_trip and canonical channels.
+	form := demoTicketFormDefinition()
+	hasBusinessTrip := false
+	for _, cat := range form.Categories {
+		if cat.ID == "business_trip" {
+			hasBusinessTrip = true
+		}
+	}
+	if !hasBusinessTrip || len(form.Categories) < 6 {
+		t.Fatalf("demo ticket form missing business_trip or expected categories: %+v", form.Categories)
+	}
+	for _, s := range specs {
+		if s.Channel == "telegram" {
+			t.Fatalf("expected canonical bot channel instead of telegram on %s", s.Key)
+		}
+	}
+	if rpts := demoReportTemplates(); len(rpts) == 0 || rpts[0].Active {
+		t.Fatalf("expected inactive seeded report template(s), got %+v", rpts)
+	}
+	// Verify QA-03 enriched Wi-Fi & Military cert keywords.
+	var wifiKW, milKW string
+	for _, art := range demoKBArticles() {
+		if art.ID == "fa_kb_wifi" {
+			wifiKW = strings.Join(art.Keywords, ",")
+		}
+		if art.ID == "fa_kb_military_cert" {
+			milKW = strings.Join(art.Keywords, ",")
+		}
+	}
+	if !strings.Contains(wifiKW, "беспроводной интернет") || !strings.Contains(milKW, "военный комиссариат") {
+		t.Fatalf("enriched KB keywords missing: wifi=%q military=%q", wifiKW, milKW)
+	}
 }

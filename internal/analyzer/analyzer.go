@@ -172,7 +172,7 @@ func (a *Analyzer) AnalyzeWithSender(ctx context.Context, rawText, sender string
 				slog.Error(fmt.Sprintf("[AI] %s failed: %s -> switching to fallback", providerName, security.SafeLogError(err)))
 				continue
 			}
-			result = unmaskResult(result, masked)
+			result.ExtractedSummary = security.MaskPII(result.ExtractedSummary).MaskedText
 			result.PIIMaskedCount, result.PIIMaskedTypes = masked.MaskedCount, masked.MaskedTypes
 			releaseClassificationSlot()
 			result = a.attachSafeAnswer(ctx, result, rawText, builderConfig)
@@ -189,11 +189,9 @@ func (a *Analyzer) AnalyzeWithSender(ctx context.Context, rawText, sender string
 	// External capacity limits must not disable local classification for every channel.
 	result := a.analyzeHeuristicallyForBuilder(rawText, builderConfig)
 	result = a.attachSafeAnswer(ctx, result, rawText, builderConfig)
-	result = unmaskResult(result, masked)
+	result.ExtractedSummary = security.MaskPII(result.ExtractedSummary).MaskedText
+	result.PIIMaskedCount = masked.MaskedCount
 	result.PIIMaskedTypes = masked.MaskedTypes
-	if sentToModel {
-		result.PIIMaskedCount = masked.MaskedCount
-	}
 	result.Trace = buildAITrace("Локальный анализатор", "heuristic", time.Since(started).Milliseconds(), masked, result.Trace)
 	a.setActiveProvider("heuristic_fallback", "Локальный анализатор", "")
 	slog.Info(fmt.Sprintf("[AI] Analyzed by: Local Heuristic (fallback) | department=%s | priority=%s | duration_ms=%d", result.Department, result.Priority, time.Since(started).Milliseconds()))
@@ -239,7 +237,7 @@ func (a *Analyzer) AnalyzeSandbox(ctx context.Context, message string) Result {
 			if err != nil {
 				continue
 			}
-			result = unmaskResult(result, masked)
+			result.ExtractedSummary = security.MaskPII(result.ExtractedSummary).MaskedText
 			result.PIIMaskedCount = masked.MaskedCount
 			result.PIIMaskedTypes = masked.MaskedTypes
 			releaseClassificationSlot()
@@ -253,7 +251,7 @@ func (a *Analyzer) AnalyzeSandbox(ctx context.Context, message string) Result {
 	}
 	result := a.analyzeHeuristicallyForBuilder(message, builderConfig)
 	result = a.attachSafeAnswer(ctx, result, message, builderConfig)
-	result = unmaskResult(result, masked)
+	result.ExtractedSummary = security.MaskPII(result.ExtractedSummary).MaskedText
 	result.PIIMaskedCount = masked.MaskedCount
 	result.PIIMaskedTypes = masked.MaskedTypes
 	result.Trace = buildAITrace("Локальный анализатор", "heuristic", time.Since(started).Milliseconds(), masked, result.Trace)
@@ -527,6 +525,12 @@ func hasAny(text string, terms ...string) bool {
 }
 
 func summarize(text string) string {
+	for _, sep := range []string{"\n\nУточнения заявителя:", "\n\nУточнения пропущены:", "\n\nОбъект:"} {
+		if cut, _, found := strings.Cut(text, sep); found {
+			text = cut
+		}
+	}
+	text = security.MaskPII(text).MaskedText
 	text = strings.Join(strings.Fields(text), " ")
 	text = regexp.MustCompile(`(?i)^(?:срочно|помогите|здравствуйте|добрый день)[!,.?\s:-]+`).ReplaceAllString(text, "")
 	sentences := regexp.MustCompile(`[.!?]+`).Split(text, -1)

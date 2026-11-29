@@ -26,6 +26,11 @@ func TestSensitiveTopicPolicyAndMaskedPII(t *testing.T) {
 		"Подскажите график работы деканата Финуниверситета",
 		"Иванов Иван Иванович, тел +7 999 111-22-33, не работает Wi-Fi в корпусе",
 		"Забыл пароль от корпоративной почты, как сбросить?",
+		"Прошу согласовать служебную командировку в г. Казань. Проживание и перелёт планируются за счёт научного гранта факультета.",
+		"Когда будет выплата суточных за командировку и как сдать авансовый отчёт?",
+		"Нужна справка об оплате обучения для налогового вычета за 2025 год",
+		"Сотрудник Иванов Иван Иванович, паспорт 4509 123456, счёт 40702810900000012345 — не подключается к порталу",
+		`[{"id":1,"text":"Авансовый отчёт после командировки","department":"Accounting"}]`,
 	} {
 		if !ExternalModelInputAllowed(allowed) {
 			t.Fatalf("expected input to be allowed: %q", allowed)
@@ -35,6 +40,8 @@ func TestSensitiveTopicPolicyAndMaskedPII(t *testing.T) {
 	for _, blocked := range []string{
 		"Зарплата сотрудников и порядок выплаты премии",
 		"Запрос по medical insurance policy",
+		"Прошу направить расчётный счёт организации и реквизиты карты",
+		"Передаю паспортные данные для оформления",
 		"Мой одноразовый код OTP: 482910",
 		"Проверьте CVV: 842 на карте",
 		"Пароль: SuperSecretPassword123",
@@ -42,6 +49,134 @@ func TestSensitiveTopicPolicyAndMaskedPII(t *testing.T) {
 		if ExternalModelInputAllowed(blocked) {
 			t.Fatalf("expected sensitive/secret input to be blocked: %q", blocked)
 		}
+	}
+}
+
+func TestHybridKBSearchCaseBWiFiAndCaseDMilitaryCertificate(t *testing.T) {
+	t.Setenv("FLOWOPS_AI_PROVIDERS", "")
+	dir := t.TempDir()
+	base, err := knowledge.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base.SetManagedLoader(func(string) ([]knowledge.Document, error) {
+		return []knowledge.Document{
+			{
+				Filename:   "kb-managed-fa_kb_wifi.md",
+				Department: "IT",
+				Title:      "Подключение к FA-WiFi в кампусе",
+				Keywords:   []string{"fa-wifi", "wi-fi", "wifi", "вайфай", "вай-фай", "беспроводной интернет", "беспроводной", "интернет", "роутер", "сеть", "сеть кампуса"},
+				Content:    "Выберите сеть FA-WiFi и авторизуйтесь учётными данными портала.",
+			},
+			{
+				Filename:   "kb-managed-fa_kb_equipment.md",
+				Department: "IT",
+				Title:      "Неисправность оборудования в аудиториях и рабочих местах",
+				Keywords:   []string{"проектор", "принтер", "мфу", "компьютер", "оборудование", "аудитория"},
+				Content:    "Укажите корпус, аудиторию и признаки неисправности.",
+			},
+			{
+				Filename:   "kb-managed-fa_kb_study_cert.md",
+				Department: "Academic",
+				Title:      "Справка об обучении — Финуниверситет",
+				Keywords:   []string{"справка об обучении", "мфц", "студенческий офис", "месту требования", "подтверждение обучения"},
+				Content:    "Откройте раздел «Студенческий офис» и оформите заявку на справку об обучении.",
+			},
+			{
+				Filename:   "kb-managed-fa_kb_military_cert.md",
+				Department: "HR",
+				Title:      "Справка для военкомата и воинский учёт — Финуниверситет",
+				Keywords:   []string{"военкомат", "военкомата", "военный комиссариат", "воинский учёт", "воинский учет", "отсрочка", "справка для военкомата", "справка в военкомат"},
+				Content:    "Подайте запрос в военно-учётный стол Финуниверситета на справку Приложение №4.",
+			},
+		}, nil
+	})
+	a := New(base)
+
+	// Case B: "беспроводной интернет в аудитории на ноутбуке" -> Wi-Fi (NOT equipment!).
+	resB := a.Analyze(context.Background(), "Не работает беспроводной интернет в аудитории на ноутбуке")
+	if resB.RAGAnswer == nil || resB.AnswerSource != "kb-managed-fa_kb_wifi.md" {
+		t.Fatalf("Case B expected fa_kb_wifi, got source=%q dept=%q answer=%v", resB.AnswerSource, resB.Department, resB.RAGAnswer)
+	}
+
+	// Case D: "справка об обучении с гербовой печатью для военкомата" -> Military cert (NOT generic study cert!).
+	resD := a.Analyze(context.Background(), "Как получить справку об обучении с гербовой печатью для военкомата?")
+	if resD.RAGAnswer == nil || resD.AnswerSource != "kb-managed-fa_kb_military_cert.md" {
+		t.Fatalf("Case D expected fa_kb_military_cert, got source=%q dept=%q answer=%v", resD.AnswerSource, resD.Department, resD.RAGAnswer)
+	}
+
+	// Even when department is pre-classified as Academic, military query must NOT match study cert!
+	tenantBase, err := a.TenantKnowledge(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wrong := tenantBase.FindRelevant("Как получить справку об обучении с гербовой печатью для военкомата?", "Academic"); wrong != nil {
+		t.Fatalf("expected study cert excluded for military query in Academic dept, got %+v", wrong)
+	}
+}
+
+func TestHybridSearchParallelEmbeddingsAndWeighting(t *testing.T) {
+	dir := t.TempDir()
+	base, err := knowledge.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 8; i++ {
+		if _, err := base.Add("IT", "Регламент оборудования ауд "+string(rune('A'+i)), []string{"аудитория", "ноутбук"}, "Проверьте кабель питания и проектор."); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := base.Add("IT", "Подключение к FA-WiFi", []string{"fa-wifi"}, "Авторизуйтесь в беспроводной сети кампуса FA-WiFi."); err != nil {
+		t.Fatal(err)
+	}
+
+	var inFlight, maxInFlight atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cur := inFlight.Add(1)
+		for {
+			prev := maxInFlight.Load()
+			if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		defer inFlight.Add(-1)
+		time.Sleep(120 * time.Millisecond)
+
+		var req struct {
+			Text string `json:"text"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		vec := []float64{0.1, 0.99, 0.0}
+		if strings.Contains(req.Text, "FA-WiFi") || strings.Contains(req.Text, "без проводов") {
+			vec = []float64{0.95, 0.31, 0.0}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"embedding": vec})
+	}))
+	defer server.Close()
+
+	t.Setenv("FLOWOPS_AI_PROVIDERS", "yandex")
+	t.Setenv("YANDEX_API_KEY", "test-key")
+	t.Setenv("YANDEX_FOLDER_ID", "test-folder")
+	t.Setenv("FLOWOPS_HYBRID_SEARCH", "true")
+	t.Setenv("FLOWOPS_AI_EMBEDDINGS", "true")
+
+	target, _ := url.Parse(server.URL)
+	origTransport := http.DefaultTransport
+	http.DefaultTransport = rewriteHostTransport{target: target, base: server.Client().Transport}
+	t.Cleanup(func() { http.DefaultTransport = origTransport })
+
+	a := New(base)
+	started := time.Now()
+	doc := a.findRelevantHybrid(context.Background(), base, "Не ловит сеть без проводов на ноутбуке в аудитории", "IT")
+	elapsed := time.Since(started)
+	if doc == nil || !strings.Contains(doc.Title, "FA-WiFi") {
+		t.Fatalf("expected semantic FA-WiFi match to beat generic lexical match, got %+v", doc)
+	}
+	if maxInFlight.Load() < 2 {
+		t.Fatalf("expected concurrent embedding requests, maxInFlight=%d", maxInFlight.Load())
+	}
+	if elapsed > 1500*time.Millisecond {
+		t.Fatalf("parallel embeddings took too long: %v", elapsed)
 	}
 }
 

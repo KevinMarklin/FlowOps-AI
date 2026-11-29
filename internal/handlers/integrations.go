@@ -32,6 +32,7 @@ import (
 type IntegrationsHandler struct {
 	db              *pgxpool.Pool
 	restartChannels func(string, map[string]string)
+	channelLoader   func(context.Context, string) (channels.Config, error)
 	validateChannel func(context.Context, string, map[string]string) (string, string, map[string]string, error)
 }
 
@@ -41,6 +42,11 @@ func NewIntegrationsHandler(db *pgxpool.Pool) *IntegrationsHandler {
 
 func (h *IntegrationsHandler) WithChannelRestart(restart func(string, map[string]string)) *IntegrationsHandler {
 	h.restartChannels = restart
+	return h
+}
+
+func (h *IntegrationsHandler) WithChannelLoader(loader func(context.Context, string) (channels.Config, error)) *IntegrationsHandler {
+	h.channelLoader = loader
 	return h
 }
 
@@ -298,26 +304,44 @@ func (h *IntegrationsHandler) ChannelSettings(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if r.Method == http.MethodGet {
-		var raw []byte
-		err := h.db.QueryRow(r.Context(), `SELECT channel_config FROM app_settings WHERE tenant_id=$1 AND id=TRUE`, security.TenantID(r.Context())).Scan(&raw)
+		tenant := security.TenantID(r.Context())
+		var raw, metadataRaw []byte
+		err := h.db.QueryRow(r.Context(), `SELECT channel_config,channel_metadata FROM app_settings WHERE tenant_id=$1 AND id=TRUE`, tenant).Scan(&raw, &metadataRaw)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, 500, "failed to load channel settings")
 			return
 		}
-		values := map[string]string{}
-		if len(raw) > 0 {
-			_ = json.Unmarshal(raw, &values)
-			values = security.OpenChannelConfig(security.TenantID(r.Context()), values)
-		}
+		values := h.effectiveChannelValues(r.Context(), tenant, raw)
 		configured := map[string]bool{}
 		for _, key := range []string{"telegram_token", "max_token", "mail_user", "mail_imap_host", "mail_smtp_host"} {
 			configured[key] = strings.TrimSpace(values[key]) != ""
 		}
 		metadata := map[string]map[string]string{}
-		if len(raw) > 0 {
-			var metadataRaw []byte
-			_ = h.db.QueryRow(r.Context(), `SELECT channel_metadata FROM app_settings WHERE tenant_id=$1 AND id=TRUE`, security.TenantID(r.Context())).Scan(&metadataRaw)
+		if len(metadataRaw) > 0 {
 			_ = json.Unmarshal(metadataRaw, &metadata)
+		}
+		ensureChannelMeta := func(ch string) map[string]string {
+			entry := metadata[ch]
+			if entry == nil {
+				entry = map[string]string{}
+				metadata[ch] = entry
+			}
+			if strings.TrimSpace(entry["status"]) == "" {
+				entry["status"] = "connected"
+			}
+			return entry
+		}
+		if configured["telegram_token"] {
+			ensureChannelMeta("telegram")
+		}
+		if configured["max_token"] {
+			ensureChannelMeta("max")
+		}
+		if configured["mail_user"] && configured["mail_imap_host"] && configured["mail_smtp_host"] {
+			entry := ensureChannelMeta("email")
+			if strings.TrimSpace(entry["email_user"]) == "" {
+				entry["email_user"] = strings.TrimSpace(values["mail_user"])
+			}
 		}
 		for _, channel := range metadata {
 			channel["last_error"] = security.SafeChannelError(channel["last_error"])
@@ -481,10 +505,25 @@ func channelFromValues(values map[string]string) string {
 
 func (h *IntegrationsHandler) loadChannelConfig(ctx context.Context, tenant string) map[string]string {
 	var raw []byte
+	_ = h.db.QueryRow(ctx, `SELECT channel_config FROM app_settings WHERE tenant_id=$1 AND id=TRUE`, tenant).Scan(&raw)
+	return h.effectiveChannelValues(ctx, tenant, raw)
+}
+
+func (h *IntegrationsHandler) effectiveChannelValues(ctx context.Context, tenant string, raw []byte) map[string]string {
 	values := map[string]string{}
-	if h.db.QueryRow(ctx, `SELECT channel_config FROM app_settings WHERE tenant_id=$1 AND id=TRUE`, tenant).Scan(&raw) == nil {
+	if len(raw) > 0 {
 		_ = json.Unmarshal(raw, &values)
 		values = security.OpenChannelConfig(tenant, values)
+	}
+	if h.channelLoader != nil {
+		if cfg, err := h.channelLoader(ctx, tenant); err == nil {
+			values["telegram_token"] = cfg.TelegramToken
+			values["max_token"] = cfg.MaxToken
+			values["mail_imap_host"] = cfg.MailIMAPHost
+			values["mail_smtp_host"] = cfg.MailSMTPHost
+			values["mail_user"] = cfg.MailUser
+			values["mail_password"] = cfg.MailPassword
+		}
 	}
 	return values
 }
@@ -617,14 +656,27 @@ func (h *IntegrationsHandler) CheckChannel(w http.ResponseWriter, r *http.Reques
 		writeError(w, 400, "unknown channel")
 		return
 	}
-	values := h.loadChannelConfig(r.Context(), security.TenantID(r.Context()))
+	tenant := security.TenantID(r.Context())
+	values := h.loadChannelConfig(r.Context(), tenant)
 	_, _, metadata, err := h.validateChannelIdentity(r.Context(), channel, values)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "channel": channel, "message": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "channel": channel, "metadata": metadata, "message": metadata["last_error"]})
-	return
+	if len(metadata) > 0 && h.db != nil {
+		_, _ = h.db.Exec(r.Context(), `INSERT INTO app_settings(tenant_id,id,channel_metadata) VALUES($3,TRUE,jsonb_build_object($1::text,$2::jsonb)) ON CONFLICT (tenant_id,id) DO UPDATE SET channel_metadata=jsonb_set(app_settings.channel_metadata,ARRAY[$1],COALESCE(app_settings.channel_metadata->$1,'{}'::jsonb)||$2::jsonb,TRUE)`, channel, mustJSON(metadata), tenant)
+	}
+	response := map[string]any{"ok": true, "channel": channel, "metadata": metadata, "message": metadata["last_error"]}
+	if v := strings.TrimSpace(metadata["bot_username"]); v != "" {
+		response["bot_username"] = v
+	}
+	if v := strings.TrimSpace(metadata["bot_name"]); v != "" {
+		response["bot_name"] = v
+	}
+	if v := strings.TrimSpace(metadata["email_user"]); v != "" {
+		response["email_user"] = v
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (h *IntegrationsHandler) operatorAuthorized(w http.ResponseWriter, r *http.Request) bool {

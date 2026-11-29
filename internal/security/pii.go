@@ -29,8 +29,8 @@ var piiPatterns = []piiPattern{
 	{tokenType: "PASSPORT", display: "Паспорт", pattern: regexp.MustCompile(`(?i)(паспорт[^\d]{0,12})(\d{4}[ -]?\d{6})([^\d]|$)`), valueSlot: 2},
 	{tokenType: "PASSPORT", display: "Паспорт", pattern: regexp.MustCompile(`(^|[^\d])((?:\d{4}[ -]\d{6}))([^\d]|$)`), valueSlot: 2},
 	{tokenType: "PHONE", display: "Телефон", pattern: regexp.MustCompile(`(^|[^\d])((?:\+7|7|8)[\s()\-]*\d(?:[\s()\-]*\d){9})([^\d]|$)`), valueSlot: 2},
-	{tokenType: "PERSON", display: "ФИО", pattern: regexp.MustCompile(`(^|[^\p{L}])([А-ЯЁ][а-яё]+(?:ов|ова|ев|ева|ин|ина|ын|ына|ский|ская)\s+[А-ЯЁ][а-яё]+\s+[А-ЯЁ][а-яё]*(?:ович|евич|ич|овна|евна|ична))([^а-яё]|$)`), valueSlot: 2},
-	{tokenType: "PERSON", display: "ФИО", pattern: regexp.MustCompile(`(^|[^\p{L}])([А-ЯЁ][а-яё]+\s+[А-ЯЁ][а-яё]+\s+[А-ЯЁ][а-яё]*(?:ович|евич|ич|овна|евна|ична))([^а-яё]|$)`), valueSlot: 2},
+	{tokenType: "PERSON", display: "ФИО", pattern: regexp.MustCompile(`(^|[^\p{L}])([А-ЯЁ][а-яё]+(?:(?:ов|ев|ин|ын)(?:а|у|ым|е|ой|ую)?|(?:ск|цк)(?:ий|ого|ому|им|ом|ая|ой|ую))\s+[А-ЯЁ][а-яё]+\s+[А-ЯЁ][а-яё]*(?:(?:ович|евич|ич)(?:а|у|ем|е)?|(?:овн|евн|ичн)(?:а|ы|е|у|ой|ою)))([^а-яёА-ЯЁ]|$)`), valueSlot: 2},
+	{tokenType: "PERSON", display: "ФИО", pattern: regexp.MustCompile(`(^|[^\p{L}])([А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?\s+[А-ЯЁ][а-яё]+\s+[А-ЯЁ][а-яё]*(?:(?:ович|евич|ич)(?:а|у|ем|е)?|(?:овн|евн|ичн)(?:а|ы|е|у|ой|ою)))([^а-яёА-ЯЁ]|$)`), valueSlot: 2},
 }
 
 func MaskPII(text string) MaskResult {

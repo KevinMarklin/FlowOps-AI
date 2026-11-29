@@ -41,8 +41,10 @@ type telegramMessage struct {
 	} `json:"chat"`
 }
 
+var telegramAPIBase = "https://api.telegram.org"
+
 func telegramRequest(ctx context.Context, token, method string, values url.Values, body any) (*http.Response, error) {
-	endpoint := "https://api.telegram.org/bot" + token + "/" + method
+	endpoint := strings.TrimRight(telegramAPIBase, "/") + "/bot" + token + "/" + method
 	var reader io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -59,6 +61,30 @@ func telegramRequest(ctx context.Context, token, method string, values url.Value
 		req.Header.Set("Content-Type", "application/json")
 	}
 	return (&http.Client{Timeout: 40 * time.Second, CheckRedirect: rejectChannelRedirect}).Do(req)
+}
+
+func fetchTelegramBotInfo(ctx context.Context, token string) (int64, string, string, error) {
+	resp, err := telegramRequest(ctx, token, "getMe", nil, nil)
+	if err != nil {
+		return 0, "", "", err
+	}
+	defer resp.Body.Close()
+	var payload struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			ID        int64  `json:"id"`
+			Username  string `json:"username"`
+			FirstName string `json:"first_name"`
+		} `json:"result"`
+		Description string `json:"description"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&payload); err != nil {
+		return 0, "", "", err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || !payload.OK {
+		return 0, "", "", fmt.Errorf("Telegram getMe failed: HTTP %d", resp.StatusCode)
+	}
+	return payload.Result.ID, strings.TrimSpace(payload.Result.Username), strings.TrimSpace(payload.Result.FirstName), nil
 }
 func query(values url.Values) string {
 	if len(values) == 0 {
@@ -129,6 +155,13 @@ func runTelegram(ctx context.Context, tenantID, token string, builderConfig sett
 	Info(string, ...any)
 	Error(string, ...any)
 }, services ...EmployeeTickets) {
+	runTelegramWithMetadata(ctx, tenantID, token, builderConfig, statusUpdate, nil, ingest, logger, services...)
+}
+
+func runTelegramWithMetadata(ctx context.Context, tenantID, token string, builderConfig settings.Loader, statusUpdate func(string, string, string), metadataUpdate func(string, map[string]string), ingest IngestFunc, logger interface {
+	Info(string, ...any)
+	Error(string, ...any)
+}, services ...EmployeeTickets) {
 	ctx = security.WithTenantID(ctx, tenantID)
 	var employeeTickets EmployeeTickets
 	if len(services) > 0 {
@@ -143,23 +176,43 @@ func runTelegram(ctx context.Context, tenantID, token string, builderConfig sett
 			return planner.BotIntakePlan(ctx, fmt.Sprintf("tg:%d", chat), message, details)
 		}
 	}
+	if statusUpdate != nil {
+		statusUpdate("telegram", "starting", "")
+	}
 	setupCtx, setupCancel := context.WithTimeout(ctx, 10*time.Second)
+	if metadataUpdate != nil {
+		if botID, username, firstName, infoErr := fetchTelegramBotInfo(setupCtx, token); infoErr == nil {
+			meta := map[string]string{"status": "connected", "last_error": ""}
+			if botID > 0 {
+				meta["bot_id"] = strconv.FormatInt(botID, 10)
+			}
+			if username != "" {
+				meta["bot_username"] = username
+			}
+			if firstName != "" {
+				meta["bot_name"] = firstName
+			}
+			metadataUpdate("telegram", meta)
+			if logger != nil && username != "" {
+				logger.Info("Telegram bot identified", "tenant_id", tenantID, "bot_username", username)
+			}
+		} else if logger != nil {
+			logger.Error("Telegram getMe failed", "error", "operation failed")
+		}
+	}
 	if setupErr := configureTelegramMenu(setupCtx, token); setupErr != nil {
 		logger.Error("Telegram menu setup failed", "error", "operation failed")
 	}
 	setupCancel()
 	var offset int64
 	client := &http.Client{Timeout: 40 * time.Second, CheckRedirect: rejectChannelRedirect}
-	if statusUpdate != nil {
-		statusUpdate("telegram", "starting", "")
-	}
 	for ctx.Err() == nil {
 		drafts.intake.purgeExpired()
 		values := url.Values{"timeout": {"30"}, "allowed_updates": {`["message","callback_query"]`}}
 		if offset > 0 {
 			values.Set("offset", strconv.FormatInt(offset, 10))
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.telegram.org/bot"+token+"/getUpdates?"+values.Encode(), nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(telegramAPIBase, "/")+"/bot"+token+"/getUpdates?"+values.Encode(), nil)
 		if err == nil {
 			var resp *http.Response
 			resp, err = client.Do(req)

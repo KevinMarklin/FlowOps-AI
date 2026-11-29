@@ -56,6 +56,19 @@ func (a *Analyzer) GenerateStructured(ctx context.Context, systemPrompt, userTex
 	return a.callYandexStructured(ctx, systemPrompt, masked.MaskedText)
 }
 
+// GenerateStructuredPrechecked executes Yandex structured generation for inputs
+// whose untrusted user portions were already policy-checked and PII-masked by
+// the caller (e.g. JSON envelopes or prompts including trusted KB articles).
+func (a *Analyzer) GenerateStructuredPrechecked(ctx context.Context, systemPrompt, safeUserText string) (string, bool, error) {
+	if !providerAllowed("yandex") || strings.TrimSpace(os.Getenv("YANDEX_API_KEY")) == "" {
+		return "", false, nil
+	}
+	if _, policyErr := a.aiPolicy(ctx); policyErr != nil {
+		return "", false, nil
+	}
+	return a.callYandexStructured(ctx, systemPrompt, safeUserText)
+}
+
 // callYandexStructured executes a governed structured Yandex completion for
 // inputs whose untrusted user portions were already policy-checked and masked.
 func (a *Analyzer) callYandexStructured(ctx context.Context, systemPrompt, safeUserText string) (string, bool, error) {
@@ -124,9 +137,20 @@ func stripJSONCodeFence(content string) string {
 			lang := strings.TrimSpace(rest[:nl])
 			if lang == "" || strings.EqualFold(lang, "json") {
 				rest = rest[nl+1:]
-				if end := strings.LastIndex(rest, "```"); end >= 0 && strings.TrimSpace(rest[end+3:]) == "" {
-					return strings.TrimSpace(rest[:end])
+				if end := strings.LastIndex(rest, "```"); end >= 0 {
+					content = strings.TrimSpace(rest[:end])
 				}
+			}
+		}
+	}
+	if json.Valid([]byte(content)) && strings.HasPrefix(content, "{") {
+		return content
+	}
+	if start := strings.IndexByte(content, '{'); start >= 0 {
+		if end := strings.LastIndexByte(content, '}'); end > start {
+			candidate := strings.TrimSpace(content[start : end+1])
+			if json.Valid([]byte(candidate)) {
+				return candidate
 			}
 		}
 	}

@@ -126,3 +126,58 @@ func TestDisabledDispatcherNeverClaimsSuccess(t *testing.T) {
 		}
 	}
 }
+
+func TestForTenantRespectsConfiguredEnvChannelTenant(t *testing.T) {
+	envCfg := Config{
+		TenantID:      "ws_fa_demo",
+		TelegramToken: "tg-demo-token",
+		MaxToken:      "max-demo-token",
+		MailUser:      "helpdesk@example.test",
+		MailIMAPHost:  "imap.example.test",
+		MailSMTPHost:  "smtp.example.test",
+	}
+	fa := ForTenant("ws_fa_demo", envCfg, Config{TenantID: "ws_fa_demo"}, nil)
+	if fa.TelegramToken != "tg-demo-token" || fa.MaxToken != "max-demo-token" || fa.MailUser != "helpdesk@example.test" {
+		t.Fatalf("expected env credentials on ws_fa_demo, got %+v", fa)
+	}
+	def := ForTenant("default", envCfg, Config{TenantID: "default"}, nil)
+	if def.TelegramToken != "" || def.MaxToken != "" || def.MailUser != "" {
+		t.Fatalf("default should not inherit env credentials when env tenant is ws_fa_demo: %+v", def)
+	}
+	other := ForTenant("ws_other", envCfg, Config{TenantID: "ws_other"}, nil)
+	if other.TelegramToken != "" || other.MaxToken != "" || other.MailUser != "" {
+		t.Fatalf("other tenant inherited env credentials: %+v", other)
+	}
+}
+
+func TestFetchMaxAndTelegramBotInfo(t *testing.T) {
+	maxSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/me" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"user_id":4242,"username":"se13744873_1_bot","name":"FlowOps MAX"}`))
+	}))
+	defer maxSrv.Close()
+	caFile := writeServerCAPEM(t, maxSrv)
+	id, username, name, err := fetchMaxBotInfo(context.Background(), Config{MaxAPIURL: maxSrv.URL, MaxToken: "tok", MaxCAFile: caFile})
+	if err != nil || id != 4242 || username != "se13744873_1_bot" || name != "FlowOps MAX" {
+		t.Fatalf("unexpected MAX /me result: id=%d user=%q name=%q err=%v", id, username, name, err)
+	}
+
+	tgSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/getMe") {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"id":777,"username":"finblabla_bot","first_name":"FinBot"}}`))
+	}))
+	defer tgSrv.Close()
+	prevBase := telegramAPIBase
+	telegramAPIBase = tgSrv.URL
+	t.Cleanup(func() { telegramAPIBase = prevBase })
+	tgID, tgUser, tgName, err := fetchTelegramBotInfo(context.Background(), "123:abc")
+	if err != nil || tgID != 777 || tgUser != "finblabla_bot" || tgName != "FinBot" {
+		t.Fatalf("unexpected Telegram getMe result: id=%d user=%q name=%q err=%v", tgID, tgUser, tgName, err)
+	}
+}

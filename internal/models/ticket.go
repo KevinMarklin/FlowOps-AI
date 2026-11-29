@@ -6,6 +6,14 @@ import (
 	"time"
 )
 
+type TicketAsset struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Kind        string `json:"kind"`
+	UnitID      string `json:"unit_id,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
 type Ticket struct {
 	FirstResponseDueAt    *time.Time      `json:"first_response_due_at,omitempty"`
 	ResolutionDueAt       *time.Time      `json:"resolution_due_at,omitempty"`
@@ -30,6 +38,8 @@ type Ticket struct {
 	PIIMaskedTypes        []string        `json:"pii_masked_types"`
 	Status                string          `json:"status"`
 	CreatedAt             time.Time       `json:"created_at"`
+	AssetID               string          `json:"asset_id,omitempty"`
+	Asset                 *TicketAsset    `json:"asset,omitempty"`
 	AITrace               json.RawMessage `json:"ai_trace,omitempty"`
 }
 
