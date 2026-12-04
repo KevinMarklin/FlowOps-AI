@@ -17,6 +17,8 @@
   <link rel="stylesheet" href="/documentation.css?v=2">
   <link rel="stylesheet" href="/ticket-rows.css?v=1">
   <link rel="stylesheet" href="/wow.css?v=2">
+  <link rel="stylesheet" href="/refresh.css?v=beta112-1">
+  <script src="/navigation.js?v=beta112-1" defer></script>
   <link rel="icon" type="image/png" href="/assets/flowops-mark.png">
 </head>
 <body class="auth-required">
@@ -68,7 +70,8 @@
     <p id="user-settings-error" class="form-error" role="alert" hidden></p>
   </dialog>
   <main class="shell">
-    <nav class="tabs" aria-label="Разделы приложения">
+    <button id="mobile-nav-toggle" class="mobile-nav-toggle" type="button" aria-expanded="false" aria-controls="workspace-navigation"><span>Разделы приложения</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <nav id="workspace-navigation" class="tabs" aria-label="Разделы приложения">
        <button type="button" class="tab active" aria-current="page" data-tab="employee">Обращения <span>Подача обращения</span></button>
        <button type="button" class="tab" data-tab="operator">Очередь обращений <span>Служба поддержки</span></button>
        <button type="button" class="tab" data-tab="analytics">Аналитика <span>Эффект и нагрузка</span></button>
