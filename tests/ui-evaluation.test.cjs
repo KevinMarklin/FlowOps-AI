@@ -14,8 +14,9 @@ function harness(request){
 }
 test('evaluation ignores history response after account switch',async()=>{
  let complete;const h=harness(()=>new Promise(resolve=>complete=resolve));
- const pending=h.window.FlowOpsEvaluation.refresh();h.changeUser();h.window.FlowOpsEvaluation.clear();complete({items:[]});await pending;
+ const pending=h.window.FlowOpsEvaluation.refresh();h.nodes.set('#evaluation-baseline',{innerHTML:'<option>private-run</option>'});h.changeUser();h.window.FlowOpsEvaluation.clear();complete({items:[]});await pending;
  assert.equal(h.nodes.get('#evaluation-history').textContent,'');
+ assert.doesNotMatch(h.nodes.get('#evaluation-baseline').innerHTML,/private-run/);
 });
 test('evaluation history has an empty state and recovers from loading error',async()=>{
  let calls=0;const h=harness(async()=>{if(++calls===1)throw Error('Temporary error');return {items:[]}});

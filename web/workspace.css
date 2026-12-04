@@ -312,3 +312,5 @@ body:not(.documentation-page)>.topbar,body:not(.documentation-page)>.site-footer
 .evaluation-table th, .evaluation-table td { text-align: left; padding: 10px; border-bottom: 1px solid var(--line); }
 .evaluation-table caption { text-align: left; font-weight: 600; padding-bottom: 10px; }
 @media (max-width: 650px) { .evaluation-case { padding: 12px; } .evaluation-panel .analytics-actions { flex-wrap: wrap; } }
+
+.evaluation-panel [hidden] { display: none !important; }
