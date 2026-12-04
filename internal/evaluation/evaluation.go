@@ -208,14 +208,7 @@ func finish(r *Report) {
 		r.P50MS = times[int(math.Ceil(float64(len(times))*.5))-1]
 		r.P95MS = times[int(math.Ceil(float64(len(times))*.95))-1]
 	}
-	r.EstimatedCost = nil
-	if r.Usage.Requests == 0 {
-		zero := 0.0
-		r.EstimatedCost = &zero
-	} else if r.Prices != nil && r.Usage.Reported == r.Usage.Requests && len(r.Usage.Models) == 1 {
-		cost := (float64(r.Usage.InputTokens)*r.Prices.Input + float64(r.Usage.OutputTokens)*r.Prices.Output) / 1e6
-		r.EstimatedCost = &cost
-	}
+	r.EstimatedCost = EstimateCost(r.Usage, r.Prices)
 }
 
 // A baseline cannot turn failing acceptance cases into a passing release gate.
@@ -252,4 +245,17 @@ func Compare(r *Report, baseline *Report) error {
 		r.GatePassed = false
 	}
 	return nil
+}
+
+// EstimateCost preserves unknown billing instead of inventing zero token usage.
+func EstimateCost(usage analyzer.Usage, prices *Prices) *float64 {
+	if usage.Requests == 0 {
+		zero := 0.0
+		return &zero
+	}
+	if prices == nil || usage.Reported != usage.Requests || len(usage.Models) != 1 {
+		return nil
+	}
+	cost := (float64(usage.InputTokens)*prices.Input + float64(usage.OutputTokens)*prices.Output) / 1e6
+	return &cost
 }
