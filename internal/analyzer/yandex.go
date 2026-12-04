@@ -72,6 +72,9 @@ func (a *Analyzer) GenerateStructuredPrechecked(ctx context.Context, systemPromp
 // callYandexStructured executes a governed structured Yandex completion for
 // inputs whose untrusted user portions were already policy-checked and masked.
 func (a *Analyzer) callYandexStructured(ctx context.Context, systemPrompt, safeUserText string) (string, bool, error) {
+	if localOnly(ctx) {
+		return "", false, nil
+	}
 	if !providerAllowed("yandex") || strings.TrimSpace(os.Getenv("YANDEX_API_KEY")) == "" {
 		return "", false, nil
 	}
