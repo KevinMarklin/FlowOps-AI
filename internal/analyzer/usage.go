@@ -101,7 +101,7 @@ func (b *meteredBody) Close() error {
 				Output *int64 `json:"completion_tokens"`
 			} `json:"usage"`
 		}
-		if json.Unmarshal(b.raw.Bytes(), &d) != nil || d.Usage == nil || d.Usage.Input == nil || d.Usage.Output == nil || *d.Usage.Input < 0 || *d.Usage.Output < 0 {
+		if json.Unmarshal(b.raw.Bytes(), &d) != nil || d.Usage == nil || d.Usage.Input == nil || d.Usage.Output == nil || *d.Usage.Input < 0 || *d.Usage.Output < 0 || *d.Usage.Input > 1000000000 || *d.Usage.Output > 1000000000 {
 			return
 		}
 		b.meter.mu.Lock()

@@ -47,6 +47,17 @@ jobs:
       - name: Build all binaries
         run: go build ./cmd/server ./cmd/evaluate ./cmd/seed-demo ./cmd/mock-1c
 
+      - name: Run offline AI acceptance evaluation
+        run: go run ./cmd/evaluate -out "${{ runner.temp }}/ai-evaluation.json"
+
+      - name: Upload AI evaluation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-evaluation
+          path: ${{ runner.temp }}/ai-evaluation.json
+          if-no-files-found: ignore
+
       - name: Run Go test suite with race detector
         env:
           FLOWOPS_TEST_DATABASE_URL: postgres://postgres:secret@127.0.0.1:5432/flowops_security_test?sslmode=disable

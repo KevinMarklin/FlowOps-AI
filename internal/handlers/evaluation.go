@@ -23,6 +23,7 @@ type evaluationRequest struct {
 	BaselineID    string             `json:"baseline_id,omitempty"`
 }
 type evaluationRun struct {
+	Dataset       json.RawMessage `json:"dataset,omitempty"`
 	ID            string          `json:"id"`
 	State         string          `json:"state"`
 	BaselineID    string          `json:"baseline_id"`
@@ -131,7 +132,7 @@ func (h *TicketsHandler) EvaluationRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var item evaluationRun
-	err := h.db.QueryRow(r.Context(), `SELECT id,state,baseline_id,COALESCE((request->>'allow_external')::boolean,FALSE),report,error,created_at FROM ai_evaluation_runs WHERE tenant_id=$1 AND id=$2`, tenant, id).Scan(&item.ID, &item.State, &item.BaselineID, &item.AllowExternal, &item.Report, &item.Error, &item.Created)
+	err := h.db.QueryRow(r.Context(), `SELECT id,state,baseline_id,COALESCE((request->>'allow_external')::boolean,FALSE),report,error,created_at,request->'dataset' FROM ai_evaluation_runs WHERE tenant_id=$1 AND id=$2`, tenant, id).Scan(&item.ID, &item.State, &item.BaselineID, &item.AllowExternal, &item.Report, &item.Error, &item.Created, &item.Dataset)
 	if err != nil {
 		writeError(w, 404, "Прогон не найден")
 		return

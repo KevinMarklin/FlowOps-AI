@@ -7,22 +7,31 @@ import (
 	"testing"
 )
 
-func TestBaselineGateRejectsPerCaseRegressionAndDatasetChange(t *testing.T) {
+func TestBaselineLoaderAcceptsWebReport(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "baseline.json")
-	rows := []map[string]any{{"id": "one", "department_correct": true, "priority_correct": true, "source_correct": true, "answer_correct": true}}
-	raw, _ := json.Marshal(map[string]any{"dataset_sha256": "same", "results": rows})
+	raw, _ := json.Marshal(map[string]any{"report": map[string]any{"version": 1, "dataset_sha256": "same", "complete": true}})
 	if err := os.WriteFile(path, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := compareBaseline(path, "same", rows); err != nil {
+	report, err := loadBaseline(path)
+	if err != nil || report.DatasetHash != "same" {
+		t.Fatal(report, err)
+	}
+}
+func TestFailedAcceptanceWritesReportAndReturnsError(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "cases.json")
+	out := filepath.Join(root, "report.json")
+	raw := `{"kind":"synthetic","cases":[{"id":"one","text":"Нужна помощь","department":"HR","priority":"medium","source":""}]}`
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
 	}
-	rows[0]["source_correct"] = false
-	if compareBaseline(path, "same", rows) == nil {
-		t.Fatal("regression passed")
+	if err := run(path, root, out, false); err == nil {
+		t.Fatal("wrong department passed")
 	}
-	if compareBaseline(path, "different", rows) == nil {
-		t.Fatal("different dataset passed")
+	report, err := loadBaseline(out)
+	if err != nil || report.GatePassed {
+		t.Fatal("failed report missing", report, err)
 	}
 }
 

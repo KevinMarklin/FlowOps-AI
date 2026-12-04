@@ -56,22 +56,24 @@ type Metric struct {
 	Percent *float64 `json:"percent"`
 }
 type Report struct {
-	Version          int               `json:"version"`
-	DatasetHash      string            `json:"dataset_sha256"`
-	Started          time.Time         `json:"started_at"`
-	Results          []Result          `json:"results"`
-	Metrics          map[string]Metric `json:"metrics"`
-	Passed           int               `json:"passed"`
-	Total            int               `json:"total"`
-	Complete         bool              `json:"complete"`
-	P50MS            int64             `json:"p50_ms"`
-	P95MS            int64             `json:"p95_ms"`
-	Usage            analyzer.Usage    `json:"usage"`
-	EstimatedCost    *float64          `json:"estimated_cost"`
-	Prices           *Prices           `json:"prices,omitempty"`
-	BaselineCompared bool              `json:"baseline_compared"`
-	Regressions      []string          `json:"regressions"`
-	GatePassed       bool              `json:"gate_passed"`
+	DatasetKind              string            `json:"dataset_kind"`
+	ProductionAccuracyProven bool              `json:"production_accuracy_proven"`
+	Version                  int               `json:"version"`
+	DatasetHash              string            `json:"dataset_sha256"`
+	Started                  time.Time         `json:"started_at"`
+	Results                  []Result          `json:"results"`
+	Metrics                  map[string]Metric `json:"metrics"`
+	Passed                   int               `json:"passed"`
+	Total                    int               `json:"total"`
+	Complete                 bool              `json:"complete"`
+	P50MS                    int64             `json:"p50_ms"`
+	P95MS                    int64             `json:"p95_ms"`
+	Usage                    analyzer.Usage    `json:"usage"`
+	EstimatedCost            *float64          `json:"estimated_cost"`
+	Prices                   *Prices           `json:"prices,omitempty"`
+	BaselineCompared         bool              `json:"baseline_compared"`
+	Regressions              []string          `json:"regressions"`
+	GatePassed               bool              `json:"gate_passed"`
 }
 
 func Validate(d Dataset) error {
@@ -126,7 +128,7 @@ func Run(ctx context.Context, d Dataset, prices *Prices, evaluate func(context.C
 	if err := ValidatePrices(prices); err != nil {
 		return Report{}, err
 	}
-	report := Report{Version: 1, DatasetHash: Fingerprint(d), Started: time.Now().UTC(), Total: len(d.Cases), Results: []Result{}, Metrics: map[string]Metric{}, Regressions: []string{}}
+	report := Report{DatasetKind: d.Kind, Version: 1, DatasetHash: Fingerprint(d), Started: time.Now().UTC(), Total: len(d.Cases), Results: []Result{}, Metrics: map[string]Metric{}, Regressions: []string{}}
 	report.Prices = prices
 	for _, c := range d.Cases {
 		if ctx.Err() != nil {

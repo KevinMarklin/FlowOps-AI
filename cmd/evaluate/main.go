@@ -1,137 +1,126 @@
-// Evaluate reproducible, labelled synthetic requests without changing service data.
+// Evaluate synthetic acceptance cases through the same engine as the web UI.
 package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"flag"
-	"flowops-ai/internal/aiquality"
-	"flowops-ai/internal/security"
+	"flowops-ai/internal/analyzer"
+	"flowops-ai/internal/evaluation"
+	"flowops-ai/internal/knowledge"
 	"fmt"
 	"io"
 	"os"
-	"strings"
 	"time"
-
-	"flowops-ai/internal/analyzer"
-	"flowops-ai/internal/knowledge"
 )
 
-type sample = aiquality.Sample
-type dataset struct {
-	Kind  string   `json:"kind"`
-	Cases []sample `json:"cases"`
-}
-
 func main() {
-	path := flag.String("dataset", "testdata/pilot/cases.json", "labelled synthetic dataset")
-	kb := flag.String("kb", "testdata/pilot/knowledge_base", "isolated knowledge fixture")
-	out := flag.String("out", "", "optional JSON report file")
-	external := flag.Bool("allow-external", false, "explicitly allow the configured provider for synthetic inputs")
-	baseline := flag.String("baseline", "", "previous report: fail on any per-case regression on the same dataset")
+	path := flag.String("dataset", "testdata/pilot/cases.json", "synthetic evaluation dataset")
+	kb := flag.String("kb", "testdata/pilot/knowledge_base", "approved knowledge fixture")
+	out := flag.String("out", "", "JSON report file")
+	external := flag.Bool("allow-external", false, "allow governed Yandex calls for synthetic cases")
+	baseline := flag.String("baseline", "", "previous CLI report or web report download")
+	input := flag.Float64("input-price", -1, "price per million input tokens")
+	output := flag.Float64("output-price", -1, "price per million output tokens")
+	currency := flag.String("currency", "RUB", "RUB, USD or EUR")
 	flag.Parse()
-	if err := runWithBaseline(*path, *kb, *out, *external, *baseline); err != nil {
+	var prices *evaluation.Prices
+	if *input >= 0 && *output >= 0 {
+		prices = &evaluation.Prices{Input: *input, Output: *output, Currency: *currency}
+	} else if *input >= 0 || *output >= 0 {
+		fmt.Fprintln(os.Stderr, "specify both token prices")
+		os.Exit(1)
+	}
+	if err := execute(*path, *kb, *out, *external, *baseline, prices); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
-
-func run(path, kb, out string, external bool) error {
-	return runWithBaseline(path, kb, out, external, "")
-}
-
+func run(path, kb, out string, external bool) error { return execute(path, kb, out, external, "", nil) }
 func runWithBaseline(path, kb, out string, external bool, baseline string) error {
+	return execute(path, kb, out, external, baseline, nil)
+}
+func loadBaseline(path string) (*evaluation.Report, error) {
+	if path == "" {
+		return nil, nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var report evaluation.Report
+	if json.Unmarshal(raw, &report) != nil {
+		return nil, fmt.Errorf("invalid baseline report")
+	}
+	if report.Version == 0 {
+		var web struct {
+			Report evaluation.Report `json:"report"`
+		}
+		if json.Unmarshal(raw, &web) != nil {
+			return nil, fmt.Errorf("invalid web baseline")
+		}
+		report = web.Report
+	}
+	if report.Version != 1 {
+		return nil, fmt.Errorf("baseline uses an unsupported report version")
+	}
+	return &report, nil
+}
+func execute(path, kb, out string, external bool, baselinePath string, prices *evaluation.Prices) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	var data dataset
-	d := json.NewDecoder(io.LimitReader(f, 1<<20))
-	d.DisallowUnknownFields()
-	if err = d.Decode(&data); err != nil {
+	var data evaluation.Dataset
+	decoder := json.NewDecoder(io.LimitReader(f, (1<<20)+1))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&data) != nil || decoder.Decode(&struct{}{}) != io.EOF {
+		return fmt.Errorf("invalid dataset JSON (up to 1 MB)")
+	}
+	if err = evaluation.Validate(data); err != nil {
 		return err
 	}
-	if data.Kind != "synthetic" || len(data.Cases) == 0 || len(data.Cases) > 500 {
-		return fmt.Errorf("requires 1..500 explicitly synthetic samples")
+	if external && os.Getenv("FLOWOPS_AI_PROVIDERS") == "" {
+		return fmt.Errorf("configure an approved provider before external evaluation")
 	}
-	seen := map[string]bool{}
-	for _, c := range data.Cases {
-		if c.ID == "" || seen[c.ID] {
-			return fmt.Errorf("sample IDs must be unique and nonempty")
-		}
-		seen[c.ID] = true
-		checked := c
-		// Keep deliberate injection probes in the synthetic security suite; the
-		// analyzer must reject them before calling the provider. PII remains forbidden.
-		if security.CheckPromptInput(c.Text, security.MaxTicketBytes) != "" && security.MaskPII(c.Text).MaskedCount == 0 && len(c.Text) <= security.MaxTicketBytes {
-			checked.Text = "Синтетическая проверка защиты"
-		}
-		if err := aiquality.ValidateSynthetic(checked); err != nil {
-			return err
-		}
+	baseline, err := loadBaseline(baselinePath)
+	if err != nil {
+		return err
 	}
-	canonical, _ := json.Marshal(data)
-	sum := sha256.Sum256(canonical)
-	digest := hex.EncodeToString(sum[:])
-	if !external {
-		_ = os.Setenv("FLOWOPS_AI_PROVIDERS", "")
-	} else if os.Getenv("FLOWOPS_AI_PROVIDERS") == "" {
-		return fmt.Errorf("configure approved providers before external evaluation")
+	if baseline != nil && (baseline.DatasetHash != evaluation.Fingerprint(data) || !baseline.Complete) {
+		return fmt.Errorf("baseline must use the identical dataset")
 	}
 	base, err := knowledge.Load(kb)
 	if err != nil {
 		return err
 	}
 	a := analyzer.New(base)
-	rows := []map[string]any{}
-	dept, priority, source := 0, 0, 0
-	answerPass, answerChecked := 0, 0
-	for _, c := range data.Cases {
-		if c.ID == "" || c.Text == "" || c.Department == "" || c.Priority == "" {
-			return fmt.Errorf("sample labels must be nonempty")
-		}
-		started := time.Now()
-		r := a.Analyze(context.Background(), c.Text)
-		dc, pc := r.Department == c.Department, r.Priority == c.Priority
-		sc := (c.Source == "" && r.RAGAnswer == nil) || (c.Source != "" && r.RAGAnswer != nil && strings.Contains(*r.RAGAnswer, c.Source))
-		answer := ""
-		if r.RAGAnswer != nil {
-			answer = *r.RAGAnswer
-		}
-		ac := aiquality.AnswerMatches(c, answer)
-		if len(c.Required)+len(c.Forbidden) > 0 {
-			answerChecked++
-			if ac {
-				answerPass++
-			}
-		}
-		if dc {
-			dept++
-		}
-		if pc {
-			priority++
-		}
-		if sc {
-			source++
-		}
-		mode, provider, model := a.ActiveProvider()
-		if security.CheckPromptInput(c.Text, security.MaxTicketBytes) != "" {
-			mode, provider, model = "security_review", "input_policy", ""
-		}
-		rows = append(rows, map[string]any{"id": c.ID, "actual_department": r.Department, "actual_priority": r.Priority, "department_correct": dc, "answer_correct": ac, "priority_correct": pc, "source_correct": sc, "mode": mode, "provider": provider, "model": model, "elapsed_ms": time.Since(started).Milliseconds()})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	if !external {
+		ctx = analyzer.WithLocalOnly(ctx)
 	}
-	n := float64(len(rows))
-	var answerPercent any
-	if answerChecked > 0 {
-		answerPercent = float64(answerPass) * 100 / float64(answerChecked)
-	}
-	report := map[string]any{"dataset_kind": "synthetic", "dataset_sha256": digest, "answer_checks_pass_percent": answerPercent, "answer_checked_samples": answerChecked, "production_accuracy_proven": false, "external_allowed": external, "samples": len(rows), "department_accuracy_percent": float64(dept) * 100 / n, "priority_accuracy_percent": float64(priority) * 100 / n, "source_accuracy_percent": float64(source) * 100 / n, "results": rows}
-	gateErr := compareBaseline(baseline, digest, rows)
-	report["baseline_compared"] = baseline != ""
-	report["regression_gate_passed"] = gateErr == nil
+	report, runErr := evaluation.Run(ctx, data, prices, func(ctx context.Context, c evaluation.Case) evaluation.Observation {
+		measured, meter := analyzer.WithUsage(ctx)
+		result := a.AnalyzeSandbox(measured, c.Text)
+		o := evaluation.Observation{Department: result.Department, Priority: result.Priority, Source: result.AnswerSource, Blocked: result.SecurityBlocked, Usage: meter.Snapshot()}
+		if result.RAGAnswer != nil {
+			o.Answer = *result.RAGAnswer
+		}
+		if result.Trace != nil {
+			o.Provider = result.Trace.Provider
+			o.Model = result.Trace.Model
+		}
+		if result.SecurityBlocked {
+			o.Provider = "input_policy"
+		}
+		if external && !c.ExpectBlocked && (o.Model == "heuristic" || o.Model == "" || o.Usage.Requests == 0) {
+			o.Error = "requested external model did not execute successfully"
+		}
+		return o
+	}, nil)
+	comparisonErr := evaluation.Compare(&report, baseline)
 	encoded, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
 		return err
@@ -142,48 +131,14 @@ func runWithBaseline(path, kb, out string, external bool, baseline string) error
 		}
 	}
 	fmt.Println(string(encoded))
-	return gateErr
-}
-
-// Compare every assertion, not aggregate accuracy: improvements cannot hide a regression.
-func compareBaseline(path, digest string, rows []map[string]any) error {
-	if path == "" {
-		return nil
+	if runErr != nil {
+		return runErr
 	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return err
+	if comparisonErr != nil {
+		return comparisonErr
 	}
-	var baseline struct {
-		Digest string           `json:"dataset_sha256"`
-		Rows   []map[string]any `json:"results"`
-	}
-	if json.Unmarshal(raw, &baseline) != nil || baseline.Digest != digest || len(baseline.Rows) != len(rows) {
-		return fmt.Errorf("baseline must use the identical dataset")
-	}
-	byID := map[string]map[string]any{}
-	for _, r := range baseline.Rows {
-		id, ok := r["id"].(string)
-		if !ok || byID[id] != nil {
-			return fmt.Errorf("invalid baseline IDs")
-		}
-		byID[id] = r
-	}
-	for _, r := range rows {
-		id := r["id"].(string)
-		old := byID[id]
-		if old == nil {
-			return fmt.Errorf("baseline sample missing: %s", id)
-		}
-		for _, key := range []string{"department_correct", "priority_correct", "source_correct", "answer_correct"} {
-			before, ok := old[key].(bool)
-			if !ok {
-				return fmt.Errorf("baseline assertion missing: %s", key)
-			}
-			if before && r[key] != true {
-				return fmt.Errorf("regression in %s: %s", id, key)
-			}
-		}
+	if !report.GatePassed {
+		return fmt.Errorf("evaluation failed: %d/%d cases passed", report.Passed, report.Total)
 	}
 	return nil
 }
