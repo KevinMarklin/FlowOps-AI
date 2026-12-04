@@ -123,3 +123,15 @@ func (b *meteredBody) Close() error {
 	})
 	return b.ReadCloser.Close()
 }
+
+// EvaluationCopy keeps runtime status and local capacity separate from live tickets,
+// while retaining the same organization policy, source loader and HTTP controls.
+func (a *Analyzer) EvaluationCopy() *Analyzer {
+	clone := New(a.base)
+	clone.client = a.client
+	clone.policyDB = a.policyDB
+	clone.builderConfig = a.builderConfig
+	clone.providerLoader = a.providerLoader
+	clone.answerGenerator = a.answerGenerator
+	return clone
+}

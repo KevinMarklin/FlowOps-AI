@@ -123,6 +123,7 @@ func main() {
 		"sensitive_data_to_external_llm", envBool("FLOWOPS_AI_ALLOW_SENSITIVE", false),
 	)
 	ticketsHandler := handlers.NewTicketsHandler(pool, logger, ticketAnalyzer).WithCallbacks(callbacks).WithBuilderConfig(loadBuilderConfig).WithBackgroundContext(channelContext)
+	ticketsHandler.StartEvaluationWorker(channelContext)
 	go func() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
@@ -310,6 +311,10 @@ func main() {
 	mux.HandleFunc("POST /api/tickets", ticketsHandler.Create)
 	mux.HandleFunc("POST /api/v1/intake/preview", ticketsHandler.IntakePreview)
 	mux.HandleFunc("GET /api/optimization/ai-quality", ticketsHandler.AIQuality)
+	mux.HandleFunc("GET /api/optimization/evaluations", ticketsHandler.EvaluationRuns)
+	mux.HandleFunc("POST /api/optimization/evaluations", ticketsHandler.EvaluationRuns)
+	mux.HandleFunc("GET /api/optimization/evaluations/{run}", ticketsHandler.EvaluationRun)
+	mux.HandleFunc("POST /api/optimization/evaluations/{run}/cancel", ticketsHandler.EvaluationRun)
 	mux.HandleFunc("POST /api/optimization/ai-quality/{message}", ticketsHandler.ReviewAIQuality)
 	mux.HandleFunc("GET /api/optimization/ai-quality/export", ticketsHandler.ExportAIQuality)
 	mux.Handle("POST /api/v1/ingest", security.ProtectIngestWithKeys(http.HandlerFunc(ticketsHandler.Ingest), os.Getenv("FLOWOPS_INGEST_TOKEN"), pool))
