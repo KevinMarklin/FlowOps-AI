@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -40,6 +41,60 @@ func shadowRequest(h *TicketsHandler, role, tenant, action string, id int64, inp
 		h.ShadowItems(w, r)
 	}
 	return w
+}
+
+func TestShadowPrivacyAndConcurrentQuota(t *testing.T) {
+	t.Setenv("FLOWOPS_AI_PROVIDERS", "")
+	t.Setenv("FLOWOPS_AI_ALLOW_SENSITIVE", "true")
+	db := replyTestDB(t)
+	base, err := knowledge.Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &TicketsHandler{db: db, analyzer: analyzer.New(base)}
+	ctx := context.Background()
+	cfg := shadow.DefaultConfig()
+	cfg.Enabled = true
+	cfg.AllowExternal = true
+	cfg.DailyLimit = 1
+	if w := shadowRequest(h, "admin", "default", "settings-put", 0, map[string]any{"config": cfg, "revision": 0}); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	input := map[string]any{"source": "crm", "items": []map[string]string{{"id": "private", "text": "Не работает VPN. Моя почта ivan@example.com"}, {"id": "other", "text": "Нужна помощь"}}}
+	if w := shadowRequest(h, "admin", "default", "import", 0, input); w.Code != 202 {
+		t.Fatal(w.Body.String())
+	}
+	// Keep the privacy example first without relying on equal timestamp ordering.
+	if _, err = db.Exec(ctx, `UPDATE ai_shadow_items SET created_at=NOW()-INTERVAL '1 minute' WHERE source_key='private'`); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for n := 0; n < 3; n++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); h.processShadow(ctx) }()
+	}
+	wg.Wait()
+	var count int
+	db.QueryRow(ctx, `SELECT COUNT(*) FROM ai_shadow_items WHERE state='completed'`).Scan(&count)
+	if count != 1 {
+		t.Fatal("concurrent workers exceeded daily quota", count)
+	}
+	var raw []byte
+	if db.QueryRow(ctx, `SELECT prediction FROM ai_shadow_items WHERE source_key='private'`).Scan(&raw) != nil {
+		t.Fatal("missing private prediction")
+	}
+	var p shadow.Prediction
+	if json.Unmarshal(raw, &p) != nil || p.Mode != "local_privacy" || p.Usage.Requests != 0 {
+		t.Fatal("PII escaped local mode", string(raw))
+	}
+	w := shadowRequest(h, "admin", "default", "items", 0, nil)
+	if strings.Contains(w.Body.String(), "ivan@example.com") {
+		t.Fatal("PII exposed in preview")
+	}
+	w = shadowRequest(h, "admin", "default", "report", 0, nil)
+	if strings.Contains(w.Body.String(), "ivan@example.com") {
+		t.Fatal("PII exposed in aggregate report")
+	}
 }
 func TestShadowAnalysisAndHumanReviewNeverModifyWorkingTickets(t *testing.T) {
 	db := replyTestDB(t)

@@ -186,7 +186,7 @@ func (h *TicketsHandler) processShadow(parent context.Context) {
 		}
 	}()
 	modelCtx := ctx
-	privacyAllowed := analyzer.ExternalModelInputAllowed(text)
+	privacyAllowed := analyzer.ExternalModelInputAllowed(text) && security.MaskPII(text).MaskedCount == 0
 	if !cfg.AllowExternal || !privacyAllowed {
 		modelCtx = analyzer.WithLocalOnly(modelCtx)
 	}

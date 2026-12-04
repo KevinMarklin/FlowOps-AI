@@ -97,6 +97,7 @@
  window.FlowOpsOneC?.clear();
  window.FlowOpsAIQuality?.clear();
  window.FlowOpsEvaluation?.clear();
+ window.FlowOpsShadow?.clear();
  window.FlowOpsNotifications?.clear();
  window.FlowOpsIntakeFields?.clear();
     window.FlowOpsAnalytics?.clear();
@@ -130,6 +131,7 @@
 
   function selectSettingsPanel(panel = 'connections') {
  if(panel==='evaluation')queueMicrotask(()=>window.FlowOpsEvaluation?.refresh());
+ if(panel==='shadow')queueMicrotask(()=>window.FlowOpsShadow?.refresh());
     $$('#builder [data-settings-section]').forEach(section => { section.hidden = section.dataset.settingsSection !== panel; });
     const button = $(`#settings-nav [data-settings-panel="${panel}"]`);
     const title = $('#builder .page-heading h1');

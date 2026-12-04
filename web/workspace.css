@@ -314,3 +314,30 @@ body:not(.documentation-page)>.topbar,body:not(.documentation-page)>.site-footer
 @media (max-width: 650px) { .evaluation-case { padding: 12px; } .evaluation-panel .analytics-actions { flex-wrap: wrap; } }
 
 .evaluation-panel [hidden] { display: none !important; }
+
+.shadow-panel { min-width: 0; }
+.shadow-panel form { display: grid; gap: 16px; }
+.shadow-panel label { display: grid; gap: 7px; min-width: 0; }
+.shadow-switches { display: grid; gap: 14px; }
+.shadow-panel .shadow-switches label { display: flex; align-items: flex-start; gap: 9px; }
+.shadow-panel input[type=checkbox] { width: auto; margin: 3px 0 0; }
+.shadow-panel :is(input,textarea,select) { max-width: 100%; box-sizing: border-box; }
+.shadow-panel textarea { min-height: 80px; resize: vertical; max-height: 360px; overflow: auto; }
+.shadow-panel [hidden] { display: none !important; }
+.shadow-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.65; }
+.shadow-block { margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--line); }
+.shadow-json { margin: 20px 0; max-width: 360px; }
+.shadow-metrics { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px 24px; margin: 24px 0; }
+.shadow-metrics div { min-width: 0; }
+.shadow-metrics dt { color: var(--muted); font-size: 13px; }
+.shadow-metrics dd { margin: 5px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.shadow-table { max-width: 100%; overflow-x: auto; margin: 24px 0; }
+.shadow-table table { width: 100%; border-collapse: collapse; }
+.shadow-table caption { text-align: left; font-weight: 600; padding-bottom: 10px; }
+.shadow-table th,.shadow-table td { text-align: left; padding: 10px; border-bottom: 1px solid var(--line); }
+.shadow-forecast { border-left: 3px solid var(--blue); padding-left: 16px; margin: 24px 0; }
+.shadow-item { padding: 16px 0; border-top: 1px solid var(--line); min-width: 0; overflow-wrap: anywhere; }
+.shadow-review { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); }
+#shadow-status:not(:empty) { padding: 12px 0; }
+@media (max-width: 650px) { .shadow-metrics { grid-template-columns: minmax(0,1fr); } .shadow-panel .analytics-actions { flex-wrap: wrap; } }
+.shadow-panel input[type="file"] { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; }

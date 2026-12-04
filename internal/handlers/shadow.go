@@ -18,15 +18,17 @@ import (
 )
 
 type shadowSettings struct {
-	Config        shadow.Config `json:"config"`
-	Revision      int64         `json:"revision"`
-	CaptureSince  *time.Time    `json:"capture_since"`
-	LastTicketID  int           `json:"-"`
-	AnalysesToday int           `json:"analyses_today"`
+	Departments   []settings.Department `json:"departments"`
+	Pending       int                   `json:"pending"`
+	Config        shadow.Config         `json:"config"`
+	Revision      int64                 `json:"revision"`
+	CaptureSince  *time.Time            `json:"capture_since"`
+	LastTicketID  int                   `json:"-"`
+	AnalysesToday int                   `json:"analyses_today"`
 }
 
 func (h *TicketsHandler) loadShadow(ctx context.Context, tenant string) (shadowSettings, error) {
-	s := shadowSettings{Config: shadow.DefaultConfig()}
+	s := shadowSettings{Config: shadow.DefaultConfig(), Departments: settings.LoadOrDefault(ctx, h.builderConfig).Departments}
 	var raw []byte
 	err := h.db.QueryRow(ctx, `SELECT config,revision,capture_since,last_ticket_id FROM ai_shadow_settings WHERE tenant_id=$1`, tenant).Scan(&raw, &s.Revision, &s.CaptureSince, &s.LastTicketID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -41,7 +43,7 @@ func (h *TicketsHandler) loadShadow(ctx context.Context, tenant string) (shadowS
 	if err = s.Config.Validate(); err != nil {
 		return s, err
 	}
-	err = h.db.QueryRow(ctx, `SELECT COALESCE((SELECT analyses FROM ai_shadow_daily WHERE tenant_id=$1 AND day=(NOW() AT TIME ZONE 'UTC')::date),0)`, tenant).Scan(&s.AnalysesToday)
+	err = h.db.QueryRow(ctx, `SELECT COALESCE((SELECT analyses FROM ai_shadow_daily WHERE tenant_id=$1 AND day=(NOW() AT TIME ZONE 'UTC')::date),0),(SELECT COUNT(*) FROM ai_shadow_items WHERE tenant_id=$1 AND state='queued')`, tenant).Scan(&s.AnalysesToday, &s.Pending)
 	return s, err
 }
 func (h *TicketsHandler) ShadowSettings(w http.ResponseWriter, r *http.Request) {
