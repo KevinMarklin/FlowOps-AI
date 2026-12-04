@@ -62,6 +62,9 @@ func (c *embeddingCache) put(key embeddingCacheKey, vec []float64) {
 }
 
 func (a *Analyzer) embeddingsEnabled(ctx context.Context, rawText string) (string, string, bool) {
+	if localOnly(ctx) {
+		return "", "", false
+	}
 	if strings.EqualFold(strings.TrimSpace(os.Getenv("FLOWOPS_HYBRID_SEARCH")), "false") ||
 		strings.EqualFold(strings.TrimSpace(os.Getenv("FLOWOPS_AI_EMBEDDINGS")), "false") {
 		return "", "", false

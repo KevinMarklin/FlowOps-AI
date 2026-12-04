@@ -171,7 +171,7 @@ func reviewResult(reason string) Result {
 	if reason == "instruction_override" {
 		slog.Warn("[SECURITY] Prompt injection blocked")
 	}
-	return Result{Department: "General", Priority: "medium", ExtractedSummary: "Обращение требует ручной проверки оператором."}
+	return Result{SecurityBlocked: true, Department: "General", Priority: "medium", ExtractedSummary: "Обращение требует ручной проверки оператором."}
 }
 
 // Attach only a server-selected, validated document. Never return model prose,

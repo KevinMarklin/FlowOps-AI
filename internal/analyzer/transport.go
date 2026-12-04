@@ -79,7 +79,7 @@ func newProviderRequest(ctx context.Context, method, endpoint string, body io.Re
 
 // Optional enterprise TLS inspection CA is scoped to Yandex requests only.
 // Hostname verification and standard system roots remain enabled.
-func (a *Analyzer) doProviderRequest(req *http.Request) (*http.Response, error) {
+func (a *Analyzer) doProviderRequestUnobserved(req *http.Request) (*http.Response, error) {
 	caFile := strings.TrimSpace(os.Getenv("YANDEX_CA_FILE"))
 	if caFile == "" || req.URL.Scheme != "https" || !isYandexHost(req.URL.Hostname()) {
 		return a.client.Do(req)

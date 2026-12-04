@@ -9,7 +9,7 @@ import (
 var sectionPaths = []string{
 	"/requests", "/tickets", "/analytics", "/optimization", "/administration", "/notifications", "/tasks", "/analytics/processes", "/reports",
 	"/settings/workflows", "/settings/assets", "/settings/governance", "/settings/structure", "/settings/organization", "/settings/knowledge", "/settings/api-check", "/settings/1c",
-	"/settings/connections", "/settings/communication", "/settings/import", "/settings/preview", "/settings/widget", "/settings/api",
+	"/settings/connections", "/settings/communication", "/settings/import", "/settings/preview", "/settings/evaluation", "/settings/widget", "/settings/api",
 }
 
 func serveShell(w http.ResponseWriter, r *http.Request) {

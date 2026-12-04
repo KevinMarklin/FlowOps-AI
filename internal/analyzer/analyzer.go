@@ -41,6 +41,7 @@ type AITrace struct {
 }
 
 type Result struct {
+	SecurityBlocked  bool     `json:"-"`
 	AutoResolve      bool     `json:"-"`
 	Department       string   `json:"department"`
 	Priority         string   `json:"priority"`
@@ -135,6 +136,9 @@ func (a *Analyzer) AnalyzeWithSender(ctx context.Context, rawText, sender string
 	masked := security.MaskPII(rawText)
 	builderConfig := a.currentBuilderConfig(ctx)
 	providers := a.approvedProviders()
+	if localOnly(ctx) {
+		providers = nil
+	}
 	if !sensitiveModelInputAllowed(rawText, masked) {
 		providers = nil
 	}
@@ -208,6 +212,9 @@ func (a *Analyzer) AnalyzeSandbox(ctx context.Context, message string) Result {
 	masked := security.MaskPII(message)
 	builderConfig := a.currentBuilderConfig(ctx)
 	providers := a.approvedProviders()
+	if localOnly(ctx) {
+		providers = nil
+	}
 	if !sensitiveModelInputAllowed(message, masked) {
 		providers = nil
 	}
