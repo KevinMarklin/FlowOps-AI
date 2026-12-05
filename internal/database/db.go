@@ -241,6 +241,7 @@ CREATE INDEX IF NOT EXISTS auth_sessions_expiry ON auth_sessions(expires_at);`);
 	if _, err := pool.Exec(ctx, ShadowSchema); err != nil {
 		return fmt.Errorf("apply Shadow Mode: %w", err)
 	}
+	if _, err := pool.Exec(ctx, IncidentsSchema); err != nil { return fmt.Errorf("apply mass incidents: %w",err) }
 	return security.ScrubStoredChannelErrors(ctx, pool)
 }
 

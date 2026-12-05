@@ -84,6 +84,13 @@ func (h *TicketsHandler) readDialogue(ctx context.Context, id int, a dialogueAct
 	if err != nil {
 		return t, err
 	}
+	var incident models.IncidentSummary
+	err = tx.QueryRow(ctx, `SELECT i.id,i.title,i.state,i.public_message FROM mass_incident_tickets m JOIN mass_incidents i ON i.tenant_id=m.tenant_id AND i.id=m.incident_id WHERE m.tenant_id=$1 AND m.ticket_id=$2`, security.TenantID(ctx), id).Scan(&incident.ID, &incident.Title, &incident.State, &incident.Message)
+	if err == nil {
+		t.Incident = &incident
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return t, err
+	}
 	if err = h.seedDialogue(ctx, tx, t); err != nil {
 		return t, err
 	}
