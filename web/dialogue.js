@@ -102,6 +102,8 @@
     const root=view.root,list=root.querySelector('[data-dialogue-messages]');
     const wasAtBottom=list.scrollHeight-list.scrollTop-list.clientHeight<70;
     root.querySelector('[data-dialogue-status]').textContent=data.can_reply?'Диалог открыт. Сообщения с сайта и привязанных ботов находятся в одной истории.':'Обращение закрыто. История и оценки ответов доступны для просмотра.';
+    let incidentBanner=root.querySelector('.incident-banner');const incident=data.ticket?.incident;
+    if(incident){if(!incidentBanner){incidentBanner=document.createElement('aside');incidentBanner.className='incident-banner';root.querySelector('.dialogue-header').after(incidentBanner);}incidentBanner.innerHTML=`<strong>Инцидент #${Number(incident.id)}: ${escape(incident.title)}</strong><span>${escape(({investigating:'Разбираемся',monitoring:'Наблюдаем',resolved:'Устранён'})[incident.state]||incident.state)}</span>${incident.message?`<p>${escape(incident.message)}</p>`:''}`;}else incidentBanner?.remove();
     root.querySelector('[data-dialogue-form]').hidden=!data.can_reply;
     root.querySelector('[data-dialogue-decisions]').hidden=!data.can_reply||view.operator||!api().canRate();
     const old=root.querySelector('[data-dialogue-older]');

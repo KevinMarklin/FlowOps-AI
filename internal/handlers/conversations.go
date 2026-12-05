@@ -84,6 +84,13 @@ func (h *TicketsHandler) readDialogue(ctx context.Context, id int, a dialogueAct
 	if err != nil {
 		return t, err
 	}
+	var incident models.IncidentSummary
+	err = tx.QueryRow(ctx, `SELECT i.id,i.title,i.state,i.public_message FROM mass_incident_tickets m JOIN mass_incidents i ON i.tenant_id=m.tenant_id AND i.id=m.incident_id WHERE m.tenant_id=$1 AND m.ticket_id=$2`, security.TenantID(ctx), id).Scan(&incident.ID, &incident.Title, &incident.State, &incident.Message)
+	if err == nil {
+		t.Incident = &incident
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return t, err
+	}
 	if err = h.seedDialogue(ctx, tx, t); err != nil {
 		return t, err
 	}
@@ -226,7 +233,7 @@ func (h *TicketsHandler) appendDialogue(ctx context.Context, id int, a dialogueA
 		if len(previous.Messages) > 0 {
 			observedMessageID = previous.Messages[len(previous.Messages)-1].ID
 		}
-		if !dialogueClosed(previous.Status) && previous.Status != "assigned_to_operator" && previous.OperatorReply == nil {
+		if !dialogueClosed(previous.Status) && previous.Status != "assigned_to_operator" && previous.OperatorReply == nil && (previous.Incident == nil || previous.Incident.State == "resolved") {
 			var traceObj any
 			preparedAnswer, preparedQuestion, traceObj = h.prepareDialogueAnswer(ctx, previous, body)
 			if traceObj != nil {
@@ -268,6 +275,15 @@ func (h *TicketsHandler) appendDialogue(ctx context.Context, id int, a dialogueA
 		return t, errDialogueClosed
 	}
 	if !a.operator && preparedAnswer != nil {
+		var activeIncident bool
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mass_incident_tickets m JOIN mass_incidents i ON i.tenant_id=m.tenant_id AND i.id=m.incident_id WHERE m.tenant_id=$1 AND m.ticket_id=$2 AND i.state<>'resolved')`, security.TenantID(ctx), id).Scan(&activeIncident); err != nil {
+			return t, err
+		}
+		if activeIncident {
+			preparedAnswer = nil
+			preparedTrace = nil
+			preparedQuestion = false
+		}
 		var latest int64
 		if err = tx.QueryRow(ctx, `SELECT COALESCE(MAX(id),0) FROM ticket_messages WHERE tenant_id=$1 AND ticket_id=$2`, security.TenantID(ctx), id).Scan(&latest); err != nil {
 			return t, err

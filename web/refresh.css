@@ -113,6 +113,19 @@ html[data-theme=dark] .secondary-button { background: var(--card); color: var(--
 #analytics-methods p,.ai-trace-source,.ai-audit-grid dd,.pilot-calc-header p,.pilot-kpi span { font-size: 14px; }
 .dashboard-widget h3 { font-size: 17px; line-height: 1.45; }
 .dashboard-widget { padding: 22px; }
+.incident-form { display: grid; gap: 16px; margin-top: 20px; }
+.incident-form label { display: grid; gap: 8px; min-width: 0; }
+.incident-form .incident-check { display: flex; align-items: flex-start; gap: 10px; }
+.incident-check input { margin-top: 3px; }
+.incident-form .field-help { margin: 0; }
+.incident-form .primary-button { width: auto; justify-self: start; }
+.incident-candidate,.incident-card { border-top: 1px solid var(--line); padding: 20px 0; }
+.incident-card>summary { cursor: pointer; min-height: 44px; }
+.incident-card>summary span { display: block; font-size: 14px; color: var(--muted); margin: 4px 0 0 20px; }
+.incident-links { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+.incident-links a { color: var(--blue-dark); min-height: 24px; }
+.incident-public,.incident-banner { background: var(--surface-soft); border-left: 3px solid var(--blue); margin: 20px 0; padding: 16px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.incident-banner strong { display: block; margin-bottom: 6px; }
 .dashboard-timeseries { margin: 0; position: relative; }
 .dashboard-chart-scroll { overflow-x: auto; max-width: 100%; }
 .dashboard-timeseries .dashboard-line { width: 100%; min-width: 640px; max-height: none; display: block; }

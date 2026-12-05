@@ -15,32 +15,40 @@ type TicketAsset struct {
 }
 
 type Ticket struct {
-	FirstResponseDueAt    *time.Time      `json:"first_response_due_at,omitempty"`
-	ResolutionDueAt       *time.Time      `json:"resolution_due_at,omitempty"`
-	DisplayStatus         string          `json:"display_status"`
-	RequesterEmail        string          `json:"requester_email"`
-	ClosureReason         string          `json:"closure_reason"`
-	UnreadEmployeeMessage bool            `json:"unread_employee_message"`
-	Messages              []TicketMessage `json:"messages,omitempty"`
-	DeliveryStatus        string          `json:"delivery_status"`
-	ID                    int             `json:"id"`
-	UserEmail             string          `json:"user_email"`
-	Channel               string          `json:"channel"`
-	Subject               string          `json:"subject,omitempty"`
-	CallbackURL           string          `json:"callback_url,omitempty"`
-	RawText               string          `json:"raw_text"`
-	Department            string          `json:"department"`
-	Priority              string          `json:"priority"`
-	ExtractedSummary      *string         `json:"extracted_summary,omitempty"`
-	RAGAnswer             *string         `json:"rag_answer,omitempty"`
-	OperatorReply         *string         `json:"operator_reply"`
-	PIIMaskedCount        int             `json:"pii_masked_count"`
-	PIIMaskedTypes        []string        `json:"pii_masked_types"`
-	Status                string          `json:"status"`
-	CreatedAt             time.Time       `json:"created_at"`
-	AssetID               string          `json:"asset_id,omitempty"`
-	Asset                 *TicketAsset    `json:"asset,omitempty"`
-	AITrace               json.RawMessage `json:"ai_trace,omitempty"`
+	Incident              *IncidentSummary `json:"incident,omitempty"`
+	FirstResponseDueAt    *time.Time       `json:"first_response_due_at,omitempty"`
+	ResolutionDueAt       *time.Time       `json:"resolution_due_at,omitempty"`
+	DisplayStatus         string           `json:"display_status"`
+	RequesterEmail        string           `json:"requester_email"`
+	ClosureReason         string           `json:"closure_reason"`
+	UnreadEmployeeMessage bool             `json:"unread_employee_message"`
+	Messages              []TicketMessage  `json:"messages,omitempty"`
+	DeliveryStatus        string           `json:"delivery_status"`
+	ID                    int              `json:"id"`
+	UserEmail             string           `json:"user_email"`
+	Channel               string           `json:"channel"`
+	Subject               string           `json:"subject,omitempty"`
+	CallbackURL           string           `json:"callback_url,omitempty"`
+	RawText               string           `json:"raw_text"`
+	Department            string           `json:"department"`
+	Priority              string           `json:"priority"`
+	ExtractedSummary      *string          `json:"extracted_summary,omitempty"`
+	RAGAnswer             *string          `json:"rag_answer,omitempty"`
+	OperatorReply         *string          `json:"operator_reply"`
+	PIIMaskedCount        int              `json:"pii_masked_count"`
+	PIIMaskedTypes        []string         `json:"pii_masked_types"`
+	Status                string           `json:"status"`
+	CreatedAt             time.Time        `json:"created_at"`
+	AssetID               string           `json:"asset_id,omitempty"`
+	Asset                 *TicketAsset     `json:"asset,omitempty"`
+	AITrace               json.RawMessage  `json:"ai_trace,omitempty"`
+}
+
+type IncidentSummary struct {
+	ID      int64  `json:"id"`
+	Title   string `json:"title"`
+	State   string `json:"state"`
+	Message string `json:"message"`
 }
 
 type TicketMessage struct {

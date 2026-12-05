@@ -17,7 +17,7 @@
   <link rel="stylesheet" href="/documentation.css?v=2">
   <link rel="stylesheet" href="/ticket-rows.css?v=1">
   <link rel="stylesheet" href="/wow.css?v=2">
-  <link rel="stylesheet" href="/refresh.css?v=hover-1">
+  <link rel="stylesheet" href="/refresh.css?v=incidents-1">
   <script src="/navigation.js?v=beta112-2" defer></script>
   <link rel="icon" type="image/png" href="/assets/flowops-mark.png">
 </head>
@@ -72,6 +72,7 @@
   <main class="shell">
     <button id="mobile-nav-toggle" class="mobile-nav-toggle" type="button" aria-expanded="false" aria-controls="workspace-navigation"><span>Разделы приложения</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
     <nav id="workspace-navigation" class="tabs" aria-label="Разделы приложения">
+       <button type="button" class="tab" data-tab="incidents">Массовые инциденты <span>Связанные обращения</span></button>
        <button type="button" class="tab active" aria-current="page" data-tab="employee">Обращения <span>Подача обращения</span></button>
        <button type="button" class="tab" data-tab="operator">Очередь обращений <span>Служба поддержки</span></button>
        <button type="button" class="tab" data-tab="analytics">Аналитика <span>Эффект и нагрузка</span></button>
@@ -113,6 +114,14 @@
          </div>
        </div>
            <div class="panel history-panel"><div class="panel-title"><div><h2>Мои обращения</h2></div><button type="button" aria-label="Обновить историю" id="refresh-history" class="icon-button" title="Обновить">↻</button></div><label class="search-field" for="history-search">Найти обращение<input id="history-search" type="search" placeholder="ID, слово или фраза" autocomplete="off"></label><div id="history-list" class="history-list"><p class="muted">Здесь появятся ваши обращения и ответы специалистов.</p></div><div class="ticket-paging"><p id="history-page-note" class="muted"></p><button id="history-newest" type="button" class="secondary-button" hidden>К последним</button><button id="history-older" type="button" class="secondary-button" hidden>Более ранние</button></div></div>
+      </section>
+      <section id="incidents" class="view">
+        <div class="page-heading"><div><h1>Массовые инциденты</h1><p class="lede">Объединяйте обращения об общем сбое и сообщайте сотрудникам о ходе восстановления.</p></div></div>
+        <div class="analytics-actions"><button id="incidents-refresh" class="secondary-button" type="button">Обновить инциденты и совпадения</button><a class="secondary-button" href="/documentation/incidents">Руководство</a></div>
+        <p id="incidents-status" class="field-help" role="status"></p>
+        <section class="panel builder-block"><h2>Возможные массовые сбои</h2><p class="muted">Проверяем до 500 последних несвязанных открытых тикетов за 72 часа. Совпадение слов не доказывает общую причину: подтвердите её перед объединением.</p><div id="incident-candidates"></div></section>
+        <section class="panel builder-block"><h2>Создать инцидент</h2><p class="field-help">Название и опубликованное сообщение будут видны сотрудникам связанных тикетов. Не добавляйте персональные сведения.</p><form id="incident-create" class="incident-form"><div class="org-form-grid"><label>Название общего сбоя<input name="title" required minlength="3" maxlength="200" placeholder="Например: недоступен Moodle"></label><label>Ответственный отдел<select name="department" required></select></label></div><label>Номера исходных тикетов<input name="tickets" required placeholder="Например: 79, 78"></label><label class="incident-check"><input name="auto" type="checkbox"> Автоматически связывать новые обращения с сильным совпадением</label><p class="field-help">Автопривязка учитывает отдел, слова и числовые идентификаторы. Неоднозначные совпадения оставляем специалисту. Уведомления автоматически не отправляются.</p><button class="primary-button" type="submit">Создать инцидент</button></form></section>
+        <section class="panel builder-block"><h2>Реестр инцидентов</h2><div id="incident-list"></div></section>
       </section>
       <section id="builder" class="view">
         <div class="page-heading"><div><h1>Настройка сервиса</h1></div><div class="heading-note"><span class="pulse"></span> Настройки компании</div></div>
@@ -261,8 +270,8 @@
    </main>
   <footer class="site-footer"><nav aria-label="Справочные ссылки"><a href="/documentation">Документация</a><a href="/license">Лицензия Apache 2.0</a><a href="/documentation/data">Обработка данных</a><a href="/documentation/troubleshooting">Помощь</a></nav><p>© 2026 Авторы FlowOps AI. Проект распространяется по Apache License 2.0. Сторонние компоненты сохраняют свои лицензии.</p><a href="https://github.com/KevinMarklin/FlowOps-AI" target="_blank" rel="noopener noreferrer">GitHub</a></footer>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-    <script src="/routes.js?v=shadow-1"></script><script src="/wow.js?v=2"></script><script src="/app.js?v=beta112-2"></script>
-    <script src="/dialogue.js?v=10"></script>
+    <script src="/routes.js?v=incidents-1"></script><script src="/wow.js?v=2"></script><script src="/app.js?v=incidents-1"></script>
+    <script src="/dialogue.js?v=incidents-1"></script>
 <script src="/platform.js?v=1"></script>
 <script src="/analytics.js?v=beta112-2"></script>
 <script src="/dashboards.js?v=hover-1"></script>
@@ -273,5 +282,6 @@
 <script src="/ai-quality.js?v=1"></script>
 <script src="/evaluation.js?v=3"></script>
 <script src="/shadow.js?v=2"></script>
+<script src="/incidents.js?v=1"></script>
 </body>
 </html>
