@@ -1,5 +1,22 @@
 # FlowOps workspace
 
+## beta1.1.2 workspace revision
+
+Primary task: read, route and resolve employee requests without hunting for controls. Keep the existing nested-F mark and locally served Cyrillic Golos Text. The visual signature is the teal selection rule in a quiet navy support workspace; typography and grouping carry the rest.
+
+Tokens: ink #172f43, secondary text #506577, action #075b65, selection #d7edeb, canvas #f2f5f7, surface #ffffff. Dark mappings live beside light tokens in refresh.css. Body 15px, message/document text 16px, secondary content 13–14px, section headings 21px, page headings 28–36px. Use 44px controls, 8px control corners and 14px panel corners, 20/24/28px content insets.
+
+Layout: left-aligned work area with a 232px desktop rail; title then filters then compact ticket rows. Messages have a 78ch maximum measure. Under 900px, the same permission-filtered navigation opens vertically from a labelled menu button, with Escape and focus return. No horizontal section carousel. Under 600px, ticket rows show status, subject and date vertically, keeping the unread dot at the right. Forms stay single-column and use 16px inputs.
+
+Plan review: the skill's app-shell recommendation fits support work; generic code fonts and scroll reveals do not help this product and are omitted. Retain Golos and the established palette instead of introducing a new template identity. Presentation-specific fixed-stage rules do not apply to the responsive application. No decorative dashboard cards or new animation library. Shared implementation: refresh.css and navigation.js, loaded after feature styles; existing feature styles continue to own local layout and state.
+
+```
+Desktop: [navigation] [title / filters / ticket rows or editor]
+Mobile:  [brand / user] [section menu] [title / task / next action]
+```
+
+Final refinements: examples use an optional disclosure before intake; the mobile guide omits the duplicate three-step overview while preserving the result explanation. Employee task navigation uses the same mobile menu. Authentication uses one unobstructed column, without the old decorative pseudo-panel. Mobile documentation bounds the contents to 240px with an explicit chapter jump link. Settings stay expanded on outside clicks. Analytics metric names use Russian labels. Verified all 25 app routes at desktop and phone widths, selected light/dark surfaces, authentication, documentation and employee task navigation. Automated coverage includes menu focus, Escape and selection behavior.
+
 Mode: Operate. An employee or support operator uses the application at a desk; light working surfaces keep long forms and queues readable, with a navy brand header.
 
 Palette retained: ink #102a43, action #0b5367, blue #147d92, teal #32a7a0, background #f4f7fa, white #ffffff. Secondary text #526d82.

@@ -2210,10 +2210,6 @@
     });
 
     on(document, 'click', event => {
-      const settingsNav = $('#settings-nav');
-      if (settingsNav?.open && !event.target.closest('#settings-nav')) {
-        settingsNav.open = false;
-      }
       if (event.target.closest('[data-ticket-back]')) {
         event.preventDefault(); leaveTicketRoute();
         $(`.tab[data-tab="${canTab('operator')?'operator':canTab('employee')?'employee':roleTabs[state.user?.role]?.[0]}"]`)?.click(); return;
