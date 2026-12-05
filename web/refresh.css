@@ -236,3 +236,13 @@ html[data-theme=dark] .secondary-button { background: var(--card); color: var(--
   .docs-layout { padding: 24px 16px 40px; }
 }
 @media(prefers-reduced-motion:reduce) { *,*:before,*:after { animation: none!important; transition: none!important; scroll-behavior: auto!important; } }
+
+/* Workflow generation follows the existing editor width and control rhythm. */
+#workflow-ai-form { display: grid; gap: 12px; }
+#workflow-ai-form textarea { width: 100%; min-height: 132px; resize: vertical; }
+#workflow-ai-form button { justify-self: start; }
+#workflow-ai-result { overflow-wrap: anywhere; }
+#workflow-ai-result:empty, #workflow-ai-status:empty { display: none; }
+#workflow-ai-result h3 { margin-top: 20px; }
+#workflow-ai-result li { margin-block: 6px; }
+@media (max-width: 600px) { #workflow-ai-form button { width: 100%; } }

@@ -1,0 +1,15 @@
+(() => {
+ 'use strict';
+ const $=s=>document.querySelector(s), api=()=>window.FlowOpsSupport;
+ const owner=()=>`${api()?.generation()}:${api()?.identity()}`;
+ let epoch=0, draft=null;
+ function clear(){epoch++;draft=null;const form=$('#workflow-ai-form');form?.reset();if(form)form.inert=false;$('#workflow-ai-result')?.replaceChildren();const status=$('#workflow-ai-status');if(status)status.textContent='';}
+ function list(root,title,items){if(!items?.length)return;const h=document.createElement('h3');h.textContent=title;root.append(h);const ul=document.createElement('ul');for(const text of items){const li=document.createElement('li');li.textContent=text;ul.append(li);}root.append(ul);}
+ function render(data){const root=$('#workflow-ai-result');root.replaceChildren();draft=data.definition;
+  if(draft){const heading=document.createElement('h3');heading.textContent=draft.name;root.append(heading);const preview=document.createElement('div');preview.className='dag-preview';preview.innerHTML=window.FlowOpsWow?.renderWorkflowDAG?.(draft.nodes)||'';root.append(preview);list(root,'Шаги',draft.nodes.map(n=>n.title));}
+  list(root,'Что нужно уточнить',data.questions);list(root,'Допущения для проверки',data.assumptions);
+  if(draft){const note=document.createElement('p');note.textContent='Ответственным в черновике назначены вы. Проверьте участников, срок и условия. Процесс пока не сохранён и не доступен для запуска.';root.append(note);const button=document.createElement('button');button.type='button';button.className='secondary-button';button.textContent='Перенести в редактор';button.onclick=()=>{try{window.FlowOpsOperations.applyDraft(draft);$('#workflow-ai-status').textContent='Черновик перенесён. Проверьте шаги и сохраните процесс.';$('#workflow-editor').scrollIntoView({block:'start'});$('#workflow-editor').elements['workflow-name'].focus({preventScroll:true});}catch(e){$('#workflow-ai-status').textContent=e.message;}};root.append(button);}
+ }
+ function init(){const form=$('#workflow-ai-form');if(!form)return;form.addEventListener('input',()=>{epoch++;draft=null;$('#workflow-ai-result').replaceChildren();});form.onsubmit=async e=>{e.preventDefault();if(form.inert)return;const identity=owner(),version=++epoch;form.inert=true;$('#workflow-ai-result').replaceChildren();draft=null;$('#workflow-ai-status').textContent='Яндекс готовит черновик…';try{const data=await api().request('/api/v1/workflows/draft',{method:'POST',body:JSON.stringify({description:form.elements.description.value})});if(identity!==owner()||version!==epoch)return;render(data);$('#workflow-ai-status').textContent=data.definition?'Черновик проверен по структуре. Проверьте смысл и условия вручную.':'Дополните описание и повторите генерацию.';}catch(error){if(identity===owner()&&version===epoch)$('#workflow-ai-status').textContent=error.message;}finally{if(identity===owner()&&version===epoch)form.inert=false;}};}
+ window.FlowOpsWorkflowBuilder={clear};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
+})();
