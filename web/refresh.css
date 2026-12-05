@@ -255,3 +255,31 @@ html[data-theme=dark] .secondary-button { background: var(--card); color: var(--
 #ai-analyst-result li { margin-block: 8px; }
 #analyst-chart { margin-block: 24px; }
 #ai-analyst-result tr:target { background: var(--selection, #d7edeb); }
+
+/* Digital Twin: observed flow and structural relations are separate layers. */
+.twin-map { width: 100%; max-height: 580px; min-height: 240px; overflow: auto; border: 1px solid var(--line); background: var(--surface-soft); border-radius: 8px; }
+.twin-map svg { display: block; max-width: none; }
+.twin-map text { fill: var(--ink); font-family: inherit; font-size: 13px; }
+.twin-node { cursor: pointer; }
+.twin-node rect { fill: var(--card); stroke: var(--line); stroke-width: 1.5; }
+.twin-node .twin-caption { fill: var(--muted); font-size: 12px; }
+.twin-node[aria-pressed=true] rect,.twin-node:focus-visible rect { stroke: var(--focus); stroke-width: 3; fill: var(--surface-selected); }
+.twin-node:focus { outline: none; }
+.twin-overdue rect { stroke: #b55b24; stroke-width: 2; }
+.twin-parent { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 5 5; }
+.twin-flow path { fill: none; stroke: var(--blue); stroke-width: 2; }
+.twin-map marker path { fill: var(--blue); }
+.twin-flow text { fill: var(--blue-dark); font-weight: 700; paint-order: stroke; stroke: var(--surface-soft); stroke-width: 4; }
+.twin-dim { opacity: .18; }
+.twin-legend { display: flex; flex-wrap: wrap; gap: 8px 20px; color: var(--muted); font-size: 13px; }
+.twin-node-list { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,240px),1fr)); gap: 8px; margin-block: 16px; }
+.twin-node-list button { text-align: left; }
+.twin-signal { display: block; text-align: left; width: 100%; margin-block: 8px; white-space: normal; }
+#digital-twin [aria-pressed=true]:not(g) { background: var(--surface-selected); border-color: var(--focus); }
+.twin-facts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px 24px; }
+.twin-facts div { min-width: 0; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+.twin-facts dt { color: var(--muted); font-size: 13px; }
+.twin-facts dd { margin: 4px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.twin-text-button { background: transparent; color: var(--blue-dark); border: 0; padding: 8px 4px; text-align: left; text-decoration: underline; }
+#twin-signals,#twin-detail,#twin-flows { overflow-wrap: anywhere; }
+@media (max-width:600px) { .twin-facts { grid-template-columns: 1fr; }.twin-map { max-height: 440px; } }

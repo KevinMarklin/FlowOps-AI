@@ -76,3 +76,7 @@ Retain Golos and the workspace tokens: ink #172f43, secondary #506577, action #0
 ## beta1.1.5 AI Analyst
 
 Retain Golos and navy/teal tokens (#172f43 ink, #506577 secondary, #075b65 action, #d7edeb selection, #f2f5f7 canvas, #ffffff surface). Left-aligned question, visible applied filters, measured result table and shared axis-labelled chart form one reading sequence. Recommendations are explicitly hypotheses with links to their supporting metrics. Reuse keyboard and pointer tooltips, error status, responsive tables and existing mobile spacing. No chat bubbles or decorative score cards: the durable object is a reviewable analytical report.
+
+## beta1.1.6 Digital Twin
+
+Retain Golos and workspace tokens: #172f43 ink, #506577 secondary, #075b65 action, #d7edeb selection, #f2f5f7 canvas, #ffffff surface. The map is the main workspace object: outlined department nodes, dashed structural links and labelled teal transfer arrows. Selection updates a factual detail panel and the flow table without losing keyboard focus. A searchable full list provides an alternative to the graph; the graph is bounded to 60 nodes and 80 arrows with explicit counts. Existing 900px navigation and 600px form patterns remain; the large map scrolls inside its own bounded container on phones. Warning symbols supplement colour. No simulated movement or inferred causal claims.
