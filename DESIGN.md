@@ -15,6 +15,8 @@ Desktop: [navigation] [title / filters / ticket rows or editor]
 Mobile:  [brand / user] [section menu] [title / task / next action]
 ```
 
+Final refinements: examples use an optional disclosure before intake; the mobile guide omits the duplicate three-step overview while preserving the result explanation. Employee task navigation uses the same mobile menu. Authentication uses one unobstructed column, without the old decorative pseudo-panel. Mobile documentation bounds the contents to 240px with an explicit chapter jump link. Settings stay expanded on outside clicks. Analytics metric names use Russian labels. Verified all 25 app routes at desktop and phone widths, selected light/dark surfaces, authentication, documentation and employee task navigation. Automated coverage includes menu focus, Escape and selection behavior.
+
 Mode: Operate. An employee or support operator uses the application at a desk; light working surfaces keep long forms and queues readable, with a navy brand header.
 
 Palette retained: ink #102a43, action #0b5367, blue #147d92, teal #32a7a0, background #f4f7fa, white #ffffff. Secondary text #526d82.

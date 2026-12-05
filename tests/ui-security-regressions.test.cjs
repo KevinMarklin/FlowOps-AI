@@ -408,7 +408,9 @@ test('dashboards overview template showcases flagship business KPIs', () => {
 
 test('HTML shell, CSP hygiene, analytics polling removal, branding and logo size checks', () => {
   // Sign-in /documentation link restored
-  assert.match(htmlSource, /<nav class="auth-doc-links"[^>]*>.*href="\/documentation"/);
+  const authLinks = htmlSource.match(/<nav class="auth-doc-links"[^>]*>(.*?)<\/nav>/s)?.[1] || '';
+  assert.match(authLinks, /href="\/license"/);
+  assert.doesNotMatch(authLinks, /href="\/documentation"/);
   // Dashboard builder collapsed in <details>
   assert.match(htmlSource, /<details class="panel builder-block dashboard-settings"><summary>Настроить дашборды<\/summary>/);
   // Department filter in analytics is a <select>
