@@ -163,17 +163,51 @@ func (h *TicketsHandler) Analytics(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, err.Error())
 		return
 	}
+	cursor, _ := strconv.Atoi(r.URL.Query().Get("before_id"))
+	report, err := h.analyticsReport(ctx, cfg, f, p.Role == "admin", cursor)
+	if err != nil {
+		writeError(w, 503, err.Error())
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if format := r.URL.Query().Get("format"); format == "xlsx" || format == "pdf" {
+		table := analyticsTable(report)
+		var raw []byte
+		var err error
+		if format == "xlsx" {
+			raw, err = reports.XLSX(table)
+			w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+		} else {
+			raw, err = reports.PDF(table)
+			w.Header().Set("Content-Type", "application/pdf")
+		}
+		if err != nil {
+			writeError(w, 500, "Не удалось сформировать отчёт")
+			return
+		}
+		w.Header().Set("Content-Disposition", `attachment; filename="flowops-analytics.`+format+`"`)
+		w.Write(raw)
+		return
+	}
+	if r.URL.Query().Get("format") == "csv" {
+		writeAnalyticsCSV(w, report)
+		return
+	}
+	writeJSON(w, 200, report)
+}
+
+// analyticsReport is the shared read-only calculation used by dashboards and
+// AI Analyst. details=false prevents loading ticket text or identities.
+func (h *TicketsHandler) analyticsReport(ctx context.Context, cfg settings.PlatformConfig, f AnalyticsFilters, details bool, before int) (AnalyticsReport, error) {
 	args := []any{security.TenantID(ctx), f.From, f.To, f.Department, f.Priority, f.Channel, f.Requester, f.Status, f.Processing, f.SLA}
 	tx, err := h.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
-		writeError(w, 503, "Аналитика недоступна")
-		return
+		return AnalyticsReport{}, fmt.Errorf("Аналитика недоступна")
 	}
 	defer tx.Rollback(ctx)
 	// Bound execution in PostgreSQL as well as the HTTP context.
 	if _, err = tx.Exec(ctx, `SET LOCAL statement_timeout='15s'`); err != nil {
-		writeError(w, 503, "Аналитика недоступна")
-		return
+		return AnalyticsReport{}, fmt.Errorf("Аналитика недоступна")
 	}
 	var total, newCount, open, closed, overdue, responseN, resolutionN, reopenCount, redirectCount, measuredN, autoCount, aiCount, ratingN, slaN, slaMet, fcrN, fcrEligible int
 	var avgResponse, medianResponse, avgResolution, medianResolution *float64
@@ -190,14 +224,14 @@ func (h *TicketsHandler) Analytics(w http.ResponseWriter, r *http.Request) {
  FROM filtered`
 	err = tx.QueryRow(ctx, query, args...).Scan(&total, &newCount, &open, &closed, &overdue, &avgResponse, &medianResponse, &responseN, &avgResolution, &medianResolution, &resolutionN, &reopenCount, &redirectCount, &workSeconds, &measuredN, &autoCount, &aiCount, &slaN, &slaMet, &fcrN, &fcrEligible)
 	if err != nil {
-		h.logger.Error("analytics aggregate failed", "error", err.Error())
-		writeError(w, 503, "Не удалось рассчитать показатели")
-		return
+		if h.logger != nil {
+			h.logger.Error("analytics aggregate failed", "error", err.Error())
+		}
+		return AnalyticsReport{}, fmt.Errorf("Не удалось рассчитать показатели")
 	}
 	err = tx.QueryRow(ctx, analyticsBaseSQL+`SELECT COUNT(*),COALESCE(AVG(r.score),0) FROM ticket_answer_ratings r JOIN ticket_messages m ON m.id=r.message_id JOIN filtered t ON t.id=m.ticket_id AND t.tenant_id=m.tenant_id`, args...).Scan(&ratingN, &ratingAverage)
 	if err != nil {
-		writeError(w, 503, "Не удалось рассчитать обратную связь")
-		return
+		return AnalyticsReport{}, fmt.Errorf("Не удалось рассчитать обратную связь")
 	}
 	report := AnalyticsReport{Filters: f, Timezone: cfg.Timezone, ObservedAt: time.Now().UTC(), Metrics: map[string]AnalyticsMetric{}, Economics: cfg.Economics,
 		Limitations: []string{"Выборка: обращения, созданные в выбранном периоде; показатели отражают их текущее состояние.", "Исторические сроки SLA и время ответа без достоверного события не восстанавливаются. Импортированные старые ответы исключены из времени первого ответа.", "Календарная длительность и активное рабочее время показаны отдельно. Начатый незавершённый интервал работы не прибавляется к сохранённому времени.", "Стоимость времени и экономический эффект расчётные; стоимость ИИ не известна без подтверждённого биллинга.", "Рекомендации и регламенты, не использованные при ответе, не считаются обработкой ИИ."}}
@@ -245,8 +279,7 @@ func (h *TicketsHandler) Analytics(w http.ResponseWriter, r *http.Request) {
 		}
 		rows, e := tx.Query(ctx, analyticsBaseSQL+`SELECT `+dimension.expr+`,COUNT(*),COUNT(*) FILTER(WHERE display_status<>'closed'),COUNT(*) FILTER(WHERE display_status='closed') FROM filtered GROUP BY 1 ORDER BY 1`, a...)
 		if e != nil {
-			writeError(w, 503, "Не удалось сгруппировать аналитику")
-			return
+			return AnalyticsReport{}, fmt.Errorf("Не удалось сгруппировать аналитику")
 		}
 		*dimension.target = []AnalyticsPoint{}
 		for rows.Next() {
@@ -259,19 +292,17 @@ func (h *TicketsHandler) Analytics(w http.ResponseWriter, r *http.Request) {
 		rowErr := rows.Err()
 		rows.Close()
 		if err != nil || rowErr != nil {
-			writeError(w, 503, "Не удалось прочитать аналитику")
-			return
+			return AnalyticsReport{}, fmt.Errorf("Не удалось прочитать аналитику")
 		}
 	}
-	if p.Role == "admin" {
-		cursor, _ := strconv.Atoi(r.URL.Query().Get("before_id"))
+	if details {
+		cursor := before
 		if cursor < 0 {
 			cursor = 0
 		}
 		rows, e := tx.Query(ctx, analyticsBaseSQL+`SELECT id,COALESCE(NULLIF(subject,''),extracted_summary,''),COALESCE(department,''),display_status,sla_result,created_at FROM filtered WHERE ($11::integer=0 OR id<$11) ORDER BY id DESC LIMIT 51`, append(args, cursor)...)
 		if e != nil {
-			writeError(w, 503, "Не удалось загрузить детализацию")
-			return
+			return AnalyticsReport{}, fmt.Errorf("Не удалось загрузить детализацию")
 		}
 		report.Tickets = []AnalyticsTicket{}
 		for rows.Next() {
@@ -284,8 +315,7 @@ func (h *TicketsHandler) Analytics(w http.ResponseWriter, r *http.Request) {
 		rowErr := rows.Err()
 		rows.Close()
 		if err != nil || rowErr != nil {
-			writeError(w, 503, "Не удалось прочитать детализацию")
-			return
+			return AnalyticsReport{}, fmt.Errorf("Не удалось прочитать детализацию")
 		}
 		if len(report.Tickets) > 50 {
 			report.Tickets = report.Tickets[:50]
@@ -297,8 +327,7 @@ func (h *TicketsHandler) Analytics(w http.ResponseWriter, r *http.Request) {
 	var releasedValue, laborValue float64
 	err = tx.QueryRow(ctx, analyticsBaseSQL+`SELECT COALESCE(SUM(CASE WHEN status='auto_resolved' AND NULLIF(BTRIM(rag_answer),'') IS NOT NULL AND NULLIF(BTRIM(operator_reply),'') IS NULL AND operator_messages=0 AND work_seconds=0 THEN $11::numeric/60*COALESCE(($12::jsonb->>department)::numeric,$13::numeric) ELSE 0 END),0),COALESCE(SUM(work_seconds/3600*COALESCE(($12::jsonb->>department)::numeric,$13::numeric)),0) FROM filtered`, costArgs...).Scan(&releasedValue, &laborValue)
 	if err != nil {
-		writeError(w, 503, "Не удалось рассчитать стоимость времени")
-		return
+		return AnalyticsReport{}, fmt.Errorf("Не удалось рассчитать стоимость времени")
 	}
 	add("released_time_value", value(releasedValue), cfg.Economics.Currency, "estimate", autoCount, "Подтверждённые автоматические решения × базовое время × ставка подразделения (либо общая ставка). Не гарантирует сокращение расходов.", "organization.economics / confirmed tickets")
 	add("measured_labor_value", value(laborValue), cfg.Economics.Currency, "estimate", measuredN, "Сохранённое активное рабочее время × заданная ставка подразделения. Ставка — допущение, не начисленная зарплата.", "ticket_work_sessions / organization.economics")
@@ -308,34 +337,9 @@ func (h *TicketsHandler) Analytics(w http.ResponseWriter, r *http.Request) {
 	add("roi", nil, "percent", "unavailable", 0, "Не рассчитывается как полный ROI без подтверждённых затрат и денежного эффекта.", "complete financial data unavailable")
 	add("payback_months", nil, "months", "unavailable", 0, "Не рассчитывается без подтверждённого денежного эффекта и полных затрат.", "complete financial data unavailable")
 	if err = tx.Commit(ctx); err != nil {
-		writeError(w, 503, "Не удалось завершить расчёт")
-		return
+		return AnalyticsReport{}, fmt.Errorf("Не удалось завершить расчёт")
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	if format := r.URL.Query().Get("format"); format == "xlsx" || format == "pdf" {
-		table := analyticsTable(report)
-		var raw []byte
-		var err error
-		if format == "xlsx" {
-			raw, err = reports.XLSX(table)
-			w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-		} else {
-			raw, err = reports.PDF(table)
-			w.Header().Set("Content-Type", "application/pdf")
-		}
-		if err != nil {
-			writeError(w, 500, "Не удалось сформировать отчёт")
-			return
-		}
-		w.Header().Set("Content-Disposition", `attachment; filename="flowops-analytics.`+format+`"`)
-		w.Write(raw)
-		return
-	}
-	if r.URL.Query().Get("format") == "csv" {
-		writeAnalyticsCSV(w, report)
-		return
-	}
-	writeJSON(w, 200, report)
+	return report, nil
 }
 
 func csvSafe(s string) string {

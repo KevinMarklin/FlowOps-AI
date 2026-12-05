@@ -72,3 +72,7 @@ Settings navigation: consolidate knowledge, integration tools and service config
 ## beta1.1.4 workflow drafts
 
 Retain Golos and the workspace tokens: ink #172f43, secondary #506577, action #075b65, selection #d7edeb, canvas #f2f5f7, surface #ffffff. Left-aligned description form precedes the existing editor; a single preview carries the generated graph, assumptions and explicit transfer action. Reuse shared controls and graph rendering. Mobile stacks naturally, with a full-width generation button below 600px. Generated output never silently replaces unsaved work. Review: no new card grid or presentation treatment; this is an extension of the existing process editor.
+
+## beta1.1.5 AI Analyst
+
+Retain Golos and navy/teal tokens (#172f43 ink, #506577 secondary, #075b65 action, #d7edeb selection, #f2f5f7 canvas, #ffffff surface). Left-aligned question, visible applied filters, measured result table and shared axis-labelled chart form one reading sequence. Recommendations are explicitly hypotheses with links to their supporting metrics. Reuse keyboard and pointer tooltips, error status, responsive tables and existing mobile spacing. No chat bubbles or decorative score cards: the durable object is a reviewable analytical report.
