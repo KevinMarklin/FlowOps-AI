@@ -161,6 +161,7 @@
 | GET | `/api/v1/assets/{id}/context` | Объекты, контекст и QR |
 | GET | `/api/v1/assets/{id}/qr` | Объекты, контекст и QR |
 | GET | `/api/v1/workflows` | Определения/запуски процессов |
+| POST | `/api/v1/workflows/draft` | Генерация черновика без сохранения и запуска |
 | POST | `/api/v1/workflows` | Определения/запуски процессов |
 | PUT | `/api/v1/workflows/{id}` | Определения/запуски процессов |
 | GET | `/api/tickets/{id}/workflows` | Определения/запуски процессов |

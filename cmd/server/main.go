@@ -380,6 +380,7 @@ func main() {
 	mux.HandleFunc("GET /api/v1/workflows", ticketsHandler.WorkflowDefinitions)
 	mux.HandleFunc("POST /api/v1/workflows", ticketsHandler.WorkflowDefinitions)
 	mux.HandleFunc("PUT /api/v1/workflows/{id}", ticketsHandler.WorkflowDefinitions)
+	mux.HandleFunc("POST /api/v1/workflows/draft", ticketsHandler.WorkflowDraft)
 	mux.HandleFunc("GET /api/tickets/{id}/workflows", ticketsHandler.TicketWorkflows)
 	mux.HandleFunc("POST /api/tickets/{id}/workflows", ticketsHandler.TicketWorkflows)
 	mux.HandleFunc("GET /api/v1/workflow-tasks", ticketsHandler.WorkflowTasks)
