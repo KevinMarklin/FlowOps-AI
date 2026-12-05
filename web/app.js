@@ -100,6 +100,7 @@
  window.FlowOpsEvaluation?.clear();
  window.FlowOpsShadow?.clear();
  window.FlowOpsIncidents?.clear();
+ window.FlowOpsWorkflowBuilder?.clear();
  window.FlowOpsNotifications?.clear();
  window.FlowOpsIntakeFields?.clear();
     window.FlowOpsAnalytics?.clear();
