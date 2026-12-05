@@ -246,3 +246,12 @@ html[data-theme=dark] .secondary-button { background: var(--card); color: var(--
 #workflow-ai-result h3 { margin-top: 20px; }
 #workflow-ai-result li { margin-block: 6px; }
 @media (max-width: 600px) { #workflow-ai-form button { width: 100%; } }
+
+#ai-analyst-form { display: grid; gap: 12px; }
+#ai-analyst-form textarea { width: 100%; min-height: 112px; resize: vertical; }
+#ai-analyst-result { overflow-wrap: anywhere; }
+#ai-analyst-result:empty, #ai-analyst-status:empty { display: none; }
+#ai-analyst-result th { min-width: 120px; }
+#ai-analyst-result li { margin-block: 8px; }
+#analyst-chart { margin-block: 24px; }
+#ai-analyst-result tr:target { background: var(--selection, #d7edeb); }

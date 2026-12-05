@@ -76,8 +76,7 @@
  if(changed){current.id=saved.id;current.revision=saved.revision;current.owner_id=saved.owner_id;await list();$('#dashboard-status').textContent='Сохранено. Новые правки ещё не отправлены';return;}
  current=saved;await list();if(current!==saved)return;editor();$('#dashboard-status').textContent='Дашборд сохранён';}catch(e){if(identity===owner())$('#dashboard-status').textContent=e.message;}finally{if(identity===owner())button.disabled=!canEdit();}}
  function clear(){previewController?.abort();renderEpoch++;session='';current=null;latest=null;latestComparison=null;dashboards=[];loading=false;$('#dashboard-canvas')?.replaceChildren();$('#dashboard-widget-editor')?.replaceChildren();if($('#dashboard-status'))$('#dashboard-status').textContent='';if($('#dashboard-list'))$('#dashboard-list').replaceChildren();A()?.syncDuplicateCharts?.();}
- function init(){
-  const canvas=$('#dashboard-canvas');
+ function bindChartTooltips(canvas){
   const hideTips=()=>canvas.querySelectorAll('.chart-tooltip').forEach(t=>t.hidden=true);
   const showTip=mark=>{if(!mark)return;hideTips();const figure=mark.closest('.dashboard-timeseries'),tip=figure.querySelector('.chart-tooltip'),point=mark.querySelector('.chart-point').getBoundingClientRect(),box=figure.getBoundingClientRect();tip.querySelector('strong').textContent=mark.dataset.chartLabel;tip.querySelector('span').textContent=mark.dataset.chartValue;tip.hidden=false;tip.style.left=Math.max(0,Math.min(box.width-tip.offsetWidth,point.x-box.x-80))+'px';tip.style.top=Math.max(0,point.y-box.y-tip.offsetHeight-12)+'px';};
   canvas.addEventListener('pointerover',e=>showTip(e.target.closest('.chart-mark')));
@@ -88,6 +87,9 @@
   document.addEventListener('pointerdown',e=>{if(!e.target.closest('.chart-mark'))hideTips();});
   canvas.addEventListener('click',e=>{const mark=e.target.closest('.chart-mark');if(mark){mark.focus();showTip(mark);}});
   canvas.addEventListener('keydown',e=>{const mark=e.target.closest('.chart-mark');if(!mark)return;if(e.key==='Escape'){hideTips();e.stopPropagation();}if(e.key==='Enter'||e.key===' '){e.preventDefault();showTip(mark);}});
+ }
+ function init(){
+  const canvas=$('#dashboard-canvas');bindChartTooltips(canvas);
   $('#dashboard-list').addEventListener('change',()=>{current=structuredClone(dashboards.find(x=>x.id===$('#dashboard-list').value)||template('overview'));editor();const filtersChanged=A().applyFilters(current.config.filters||{});if(!filtersChanged)preview();});
   $('#dashboard-template').addEventListener('change',()=>{current=template($('#dashboard-template').value);updateList();editor();preview();});
   $('#dashboard-save').addEventListener('click',()=>save(false));$('#dashboard-copy').addEventListener('click',()=>save(true));
@@ -97,5 +99,5 @@
   $('#dashboard-widget-editor').addEventListener('click',e=>{const row=e.target.closest('[data-edit-widget]');if(!row||!current)return;const i=current.config.widgets.findIndex(w=>w.id===row.dataset.editWidget);if(e.target.closest('[data-widget-remove]'))current.config.widgets.splice(i,1);else if(e.target.dataset.widgetMove){const j=i+Number(e.target.dataset.widgetMove);if(j>=0&&j<current.config.widgets.length)[current.config.widgets[i],current.config.widgets[j]]=[current.config.widgets[j],current.config.widgets[i]];}else return;editor();preview();});
   $('#dashboard-canvas').addEventListener('dragstart',e=>{dragID=e.target.closest('[data-preview-widget]')?.dataset.previewWidget||'';e.dataTransfer?.setData('text/plain',dragID);});$('#dashboard-canvas').addEventListener('dragover',e=>e.preventDefault());$('#dashboard-canvas').addEventListener('drop',e=>{e.preventDefault();const id=e.target.closest('[data-preview-widget]')?.dataset.previewWidget;if(!id||!current)return;const a=current.config.widgets.findIndex(w=>w.id===dragID),b=current.config.widgets.findIndex(w=>w.id===id);if(a>=0&&b>=0){const [w]=current.config.widgets.splice(a,1);current.config.widgets.splice(b,0,w);editor();preview();}});
  }
- window.FlowOpsDashboards={onReport,clear,hasDepartmentChart};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
+ window.FlowOpsDashboards={onReport,clear,hasDepartmentChart,lineChart,bindChartTooltips};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
 })();

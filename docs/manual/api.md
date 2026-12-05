@@ -182,6 +182,7 @@
 | GET | `/api/optimization` | Рекомендации улучшений |
 | PUT | `/api/optimization/{id}` | Рекомендации улучшений |
 | GET | `/api/analytics/explore` | Фильтрованная аналитика и экспорт |
+| POST | `/api/analytics/assistant` | Вопрос → проверенный план → агрегаты → рекомендации без выполнения действий |
 | GET | `/api/analytics/processes` | Наблюдаемые этапы и маршруты |
 | GET | `/api/tickets/{id}/copilot` | Контекст и предложения Яндекса |
 | POST | `/api/tickets/{id}/copilot` | Контекст и предложения Яндекса |
