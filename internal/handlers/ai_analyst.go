@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -162,7 +163,20 @@ func (h *TicketsHandler) AIAnalyst(w http.ResponseWriter, r *http.Request) {
 	for key, m := range selected {
 		facts[key] = map[string]any{"value": m.Value, "unit": m.Unit, "kind": m.Kind, "sample_size": m.Sample}
 	}
-	raw, _ = json.Marshal(map[string]any{"question": security.MaskPII(input.Question).MaskedText, "facts": facts})
+	// Group labels may contain organization-specific text; the model only
+	// needs anonymous distribution counts to suggest a check of imbalance.
+	points := report.ByDepartment
+	if plan.GroupBy == "day" {
+		points = report.ByDay
+	}
+	if plan.GroupBy == "channel" {
+		points = report.ByChannel
+	}
+	groups := []map[string]any{}
+	for i, point := range points {
+		groups = append(groups, map[string]any{"group": fmt.Sprintf("group_%d", i+1), "total": point.Total, "open": point.Open, "closed": point.Closed})
+	}
+	raw, _ = json.Marshal(map[string]any{"question": security.MaskPII(input.Question).MaskedText, "facts": facts, "group_by": plan.GroupBy, "groups": groups})
 	answer, used, err = h.callStructuredPrechecked(ctx, analystAdvicePrompt, string(raw))
 	if err == nil && used {
 		result.Advice, err = decodeAnalystAdvice(answer, selected)
