@@ -90,7 +90,7 @@ func TestLiveAIAnalyst(t *testing.T) {
 	t.Run("advice", func(t *testing.T) {
 		value := 16.0
 		metrics := map[string]AnalyticsMetric{"total": {Value: &value, Unit: "count", Kind: "measured", Sample: 16}}
-		raw, _ := json.Marshal(map[string]any{"question": "Сколько обращений и что проверить по нагрузке?", "facts": map[string]any{"total": map[string]any{"value": 16, "unit": "count", "kind": "measured", "sample_size": 16}}})
+		raw, _ := json.Marshal(map[string]any{"question": "Покажи количество обращений за последние 7 дней по отделам. Предложи проверку распределения нагрузки между отделами.", "facts": map[string]any{"total": map[string]any{"value": 16, "unit": "count", "kind": "measured", "sample_size": 16}}, "group_by": "department", "groups": []map[string]any{{"total": 1, "open": 0, "closed": 1}, {"total": 2, "open": 1, "closed": 1}, {"total": 1, "open": 1, "closed": 0}, {"total": 6, "open": 1, "closed": 5}, {"total": 6, "open": 1, "closed": 5}}})
 		answer, used, err := a.GenerateStructuredPrechecked(context.Background(), analystAdvicePrompt, string(raw))
 		if err != nil || !used {
 			t.Fatal("advice generation unavailable", err)
