@@ -71,6 +71,19 @@ func TestIncidentsIsolationNotificationAndRetry(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	update := map[string]any{"revision": 1, "state": "monitoring", "message": "Восстанавливаем доступ. Повторять обращение не нужно.", "notify": true, "auto_match": true, "request_key": "publish-1"}
+	if _, err := db.Exec(ctx, `UPDATE tickets SET callback_url='http://127.0.0.1/unapproved' WHERE id=$1`, ids[2]); err != nil {
+		t.Fatal(err)
+	}
+	if w = incidentCall(h, "incident-a", "admin", "update", result.ID, update); w.Code != 400 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	var partial int
+	if err := db.QueryRow(ctx, `SELECT COUNT(*) FROM ticket_messages WHERE source_key LIKE 'incident:%'`).Scan(&partial); err != nil || partial != 0 {
+		t.Fatal("partial notification survived rollback", partial, err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE tickets SET callback_url='' WHERE id=$1`, ids[2]); err != nil {
+		t.Fatal(err)
+	}
 	w = incidentCall(h, "incident-a", "admin", "update", result.ID, update)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"notified_tickets":3`) {
 		t.Fatal(w.Code, w.Body.String())

@@ -1,5 +1,9 @@
 # FlowOps workspace
 
+## beta1.1.3 incident workspace
+
+Use the established Golos, navy and teal system. The administrator sees a bounded candidate list, an explicit creation form and disclosure rows for confirmed incidents. Matching is labelled as lexical evidence; no generated claim of a common cause. Publishing to connected channels requires a separate unchecked notification control. Incident summaries appear above the existing transcript without mounting another conversation. Public titles and messages carry no other requester's identity or ticket list. Phone forms stack within the existing 900/600px layout; focus and error status use shared controls.
+
 ## beta1.1.2 workspace revision
 
 Primary task: read, route and resolve employee requests without hunting for controls. Keep the existing nested-F mark and locally served Cyrillic Golos Text. The visual signature is the teal selection rule in a quiet navy support workspace; typography and grouping carry the rest.

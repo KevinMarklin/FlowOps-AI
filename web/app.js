@@ -60,6 +60,7 @@
     employee: ['employee', 'workflow-tasks']
   };
   const canTab = (name, panel = '') => {
+    if(name==='incidents')return state.user?.role==='admin'&&(!state.user?.permissions||state.user.permissions.includes('automation_manage'));
     if (!(roleTabs[state.user?.role] || []).includes(name)) return false;
     const p = state.user?.permissions;
     if (!p) return true;
@@ -98,6 +99,7 @@
  window.FlowOpsAIQuality?.clear();
  window.FlowOpsEvaluation?.clear();
  window.FlowOpsShadow?.clear();
+ window.FlowOpsIncidents?.clear();
  window.FlowOpsNotifications?.clear();
  window.FlowOpsIntakeFields?.clear();
     window.FlowOpsAnalytics?.clear();
@@ -2090,6 +2092,7 @@
         window.scrollTo({ top: 0, behavior: 'instant' });
         if (!hasSession()) return;
         if (tab.dataset.tab === 'employee') loadHistory();
+        if (tab.dataset.tab === 'incidents') window.FlowOpsIncidents?.refresh();
         if (tab.dataset.tab === 'operator') loadOperator();
         if (tab.dataset.tab === 'analytics') loadAnalytics();
         if (tab.dataset.tab === 'optimization') window.FlowOpsOptimization?.refresh();

@@ -250,3 +250,18 @@ PUT: `{config, revision}`. Config: `enabled`, `capture_tickets`, `allow_external
 Review: `{review:{department,priority,answer_acceptable,comment},revision}`. Неподтверждённые поля оставляются пустыми, answer_acceptable=null означает отсутствие оценки. Метки специалиста не передаются модели и не подставляются из её прогноза. Устаревшая revision возвращает 409. Для оценки ответа нужен существующий ответ. Просмотры маскируют известные типы ПДн; агрегированный отчёт не содержит исходные тексты.
 
 Фильтры items/report: days=1..90 (по умолчанию 30), cohort=captured/imported, mode=local/external/local_privacy/local_fallback/blocked, state=queued/running/completed/failed/cancelled. Отчёт ограничен последними 5000 подходящими наблюдениями; truncated показывает усечение. Режимы не смешиваются в групповых метриках. Точность определяется только по вручную подтверждённым меткам. Прогноз времени и стоимости касается только одобренных специалистом ответов с источником и введённых допущений; actual_savings_proven всегда false.
+
+
+## Массовые инциденты
+
+Администратор, automation_manage, область всей организации. Данные всегда ограничены текущей компанией.
+
+| Метод | Путь | Назначение |
+|---|---|---|
+| GET | `/api/optimization/incidents/candidates` | Предложения по 500 последним открытым несвязанным тикетам за 72 часа |
+| GET | `/api/optimization/incidents` | До 100 записей реестра, состав и число известных заявителей |
+| POST | `/api/optimization/incidents` | Создать инцидент с title, department, ticket_ids, auto_match, request_key |
+| POST | `/api/optimization/incidents/{incident}/update` | revision, state, message, notify, auto_match, request_key |
+| POST | `/api/optimization/incidents/{incident}/members` | revision, action=add/remove, ticket_ids |
+
+Тикетов в команде 1–100. state=investigating/monitoring/resolved. message — до 2000 символов, title — 3–200. request_key — 1–120 символов `[a-zA-Z0-9._:-]`. Один ключ создания или публикации с тем же телом идемпотентен; иное тело с тем же ключом и устаревшая revision дают 409. Уведомления ставятся в ticket_deliveries в одной транзакции с системными сообщениями. notify=false не отправляет сообщения в каналы. Завершение не закрывает связанные тикеты. Резюме инцидента доступно в ticket.incident ответа существующего GET /api/tickets/{id}/messages после проверки доступа к тикету. Подробности и ограничения: [Массовые инциденты](/documentation/incidents).
