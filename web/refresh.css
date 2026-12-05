@@ -113,6 +113,16 @@ html[data-theme=dark] .secondary-button { background: var(--card); color: var(--
 #analytics-methods p,.ai-trace-source,.ai-audit-grid dd,.pilot-calc-header p,.pilot-kpi span { font-size: 14px; }
 .dashboard-widget h3 { font-size: 17px; line-height: 1.45; }
 .dashboard-widget { padding: 22px; }
+.dashboard-timeseries { margin: 0; }
+.dashboard-chart-scroll { overflow-x: auto; max-width: 100%; }
+.dashboard-timeseries .dashboard-line { width: 100%; min-width: 640px; max-height: none; display: block; }
+.dashboard-line .chart-grid line { stroke: var(--line); stroke-width: 1; }
+.dashboard-line .chart-axis { fill: none; stroke: var(--muted); stroke-width: 1; }
+.dashboard-line .chart-series { fill: none; stroke: var(--blue-dark); stroke-width: 2; stroke-linejoin: round; }
+.dashboard-line .chart-point { fill: var(--card); stroke: var(--blue-dark); stroke-width: 2; }
+.dashboard-line text { font-family: inherit; font-size: 16px; fill: var(--muted); }
+.dashboard-line .chart-axis-label { font-weight: 500; fill: var(--ink); }
+.dashboard-timeseries figcaption { margin-top: 12px; font-size: 13px; color: var(--muted); line-height: 1.6; }
 .view .analytics-filter-grid :is(input,select) { border-color: #8da3b2; }
 .view .queue-search-row { background: var(--card); border: 1px solid var(--line); }
 .view .queue-search-row :is(input,select) { border-color: #8da3b2; }
