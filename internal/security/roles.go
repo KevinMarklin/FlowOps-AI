@@ -142,7 +142,7 @@ func AllowRequest(role, method, path string) bool {
 	if path == "/api/analytics/assistant" {
 		return role == "analyst" && method == http.MethodPost
 	}
-	if path == "/api/analytics/explore" || path == "/api/analytics/processes" {
+	if path == "/api/analytics/explore" || path == "/api/analytics/processes" || path == "/api/analytics/digital-twin" {
 		return role == "analyst" && method == http.MethodGet
 	}
 	if path == "/api/stats" {

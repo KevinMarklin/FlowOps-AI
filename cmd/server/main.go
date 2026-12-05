@@ -401,6 +401,7 @@ func main() {
 	mux.HandleFunc("GET /api/analytics/explore", ticketsHandler.Analytics)
 	mux.HandleFunc("POST /api/analytics/assistant", ticketsHandler.AIAnalyst)
 	mux.HandleFunc("GET /api/analytics/processes", ticketsHandler.ProcessAnalytics)
+	mux.HandleFunc("GET /api/analytics/digital-twin", ticketsHandler.DigitalTwin)
 	mux.HandleFunc("GET /api/tickets/{id}/copilot", ticketsHandler.Copilot)
 	mux.HandleFunc("POST /api/tickets/{id}/copilot", ticketsHandler.Copilot)
 	mux.HandleFunc("GET /api/tickets/{id}/events", ticketsHandler.ProcessEvents)
