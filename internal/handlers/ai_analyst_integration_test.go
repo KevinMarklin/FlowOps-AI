@@ -96,3 +96,24 @@ func TestAnalystTenantIsolationAndAggregateOnlyModelContext(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 }
+
+func TestAnalyticsOpenFilterIncludesNewAndInProgress(t *testing.T) {
+	db := replyTestDB(t)
+	ctx := security.WithPrincipal(context.Background(), security.Principal{ID: "reader", TenantID: "open-filter", Role: "analyst"})
+	if _, err := db.Exec(ctx, `INSERT INTO tickets(tenant_id,raw_text,status) VALUES('open-filter','new sample','new'),('open-filter','active sample','assigned_to_operator'),('open-filter','closed sample','closed')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE tickets SET operator_reply='Взято в работу' WHERE tenant_id='open-filter' AND raw_text='active sample'`); err != nil {
+		t.Fatal(err)
+	}
+	h := NewTicketsHandler(db, nil, nil)
+	w := httptest.NewRecorder()
+	h.Analytics(w, httptest.NewRequest("GET", "/api/analytics/explore?status=open", nil).WithContext(ctx))
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	var report AnalyticsReport
+	if json.Unmarshal(w.Body.Bytes(), &report) != nil || *report.Metrics["total"].Value != 2 || *report.Metrics["new"].Value != 1 || *report.Metrics["active"].Value != 2 {
+		t.Fatal("wrong open cohort", w.Body.String())
+	}
+}

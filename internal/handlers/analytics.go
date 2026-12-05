@@ -100,7 +100,7 @@ func readAnalyticsFilters(r *http.Request, c settings.PlatformConfig) (Analytics
 			return f, fmt.Errorf("Слишком длинный фильтр")
 		}
 	}
-	if f.Status != "" && !hasValue(f.Status, "new", "in_progress", "closed") {
+	if f.Status != "" && !hasValue(f.Status, "new", "in_progress", "open", "closed") {
 		return f, fmt.Errorf("Некорректный статус")
 	}
 	if f.Processing != "" && !hasValue(f.Processing, "manual", "automatic", "assisted", "pending") {
@@ -134,7 +134,7 @@ const analyticsBaseSQL = `WITH cohort AS (
  WHEN (first_response_due_at IS NOT NULL AND COALESCE(first_response_at,closed_at,sla_paused_at,NOW())>first_response_due_at)
  OR (resolution_due_at IS NOT NULL AND (CASE WHEN display_status='closed' THEN COALESCE(closed_at,sla_paused_at,NOW()) ELSE COALESCE(sla_paused_at,NOW()) END)>resolution_due_at) THEN 'breached' ELSE 'met' END sla_result
  FROM cohort
-), filtered AS (SELECT * FROM classified WHERE ($8='' OR display_status=$8) AND ($9='' OR processing=$9) AND ($10='' OR sla_result=$10)) `
+), filtered AS (SELECT * FROM classified WHERE ($8='' OR display_status=$8 OR ($8='open' AND display_status<>'closed')) AND ($9='' OR processing=$9) AND ($10='' OR sla_result=$10)) `
 
 func analyticsPrincipal(w http.ResponseWriter, r *http.Request) (security.Principal, bool) {
 	p, ok := security.CurrentPrincipal(r.Context())

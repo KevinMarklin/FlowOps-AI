@@ -36,6 +36,16 @@ func TestAnalystPlanAllowlist(t *testing.T) {
 		t.Fatal(p, err)
 	}
 }
+
+func TestAnalystRecordedActiveStatusIsOpenCohort(t *testing.T) {
+	for _, department := range []string{"", "IT"} {
+		raw := `{"from":"2026-11-06","to":"2026-12-05","department":"` + department + `","status":"active","priority":"","channel":"","processing":"","sla":"","metrics":["active"],"group_by":"department","questions":[]}`
+		plan, filters, err := decodeAnalystPlan(raw, settings.DefaultPlatformConfig(), settings.DefaultBuilderConfig())
+		if err != nil || plan.Status != "open" || filters.Status != "open" {
+			t.Fatal(plan, filters, err)
+		}
+	}
+}
 func TestAnalystAdviceOnlyReferencesMeasuredEvidence(t *testing.T) {
 	v := 3.0
 	metrics := map[string]AnalyticsMetric{"total": {Value: &v, Sample: 3}, "roi": {Value: nil, Sample: 0}}
