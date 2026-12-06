@@ -54,9 +54,9 @@
   const builderDirty = { style: false, widget: false, channels: false };
   const roleNames = { admin: 'Администратор', operator: 'Оператор', analyst: 'Аналитик', employee: 'Сотрудник' };
   const roleTabs = {
-    admin: ['operator', 'admin', 'one-c', 'workflows', 'workflow-tasks', 'assets', 'process-analytics', 'reports', 'notifications', 'governance', 'structure', 'analytics', 'ai-analyst', 'optimization', 'knowledge-review', 'builder', 'channels', 'platform', 'employee'],
+    admin: ['operator', 'admin', 'one-c', 'workflows', 'workflow-tasks', 'assets', 'process-analytics', 'reports', 'notifications', 'governance', 'structure', 'analytics', 'ai-analyst', 'digital-twin', 'optimization', 'knowledge-review', 'builder', 'channels', 'platform', 'employee'],
     operator: ['operator', 'workflow-tasks', 'notifications', 'knowledge-review', 'employee'],
-    analyst: ['analytics', 'ai-analyst', 'optimization', 'process-analytics', 'reports', 'workflow-tasks'],
+    analyst: ['analytics', 'ai-analyst', 'digital-twin', 'optimization', 'process-analytics', 'reports', 'workflow-tasks'],
     employee: ['employee', 'workflow-tasks']
   };
   const canTab = (name, panel = '') => {
@@ -74,6 +74,7 @@
       reports: ['analytics_view', 'data_export'],
       analytics: ['analytics_view'],
       'ai-analyst': ['analytics_view'],
+      'digital-twin': ['analytics_view'],
       optimization: ['automation_manage'],
       structure: ['units_manage'],
       'knowledge-review': ['knowledge_manage'],
@@ -103,6 +104,7 @@
  window.FlowOpsIncidents?.clear();
  window.FlowOpsWorkflowBuilder?.clear();
  window.FlowOpsAIAnalyst?.clear();
+ window.FlowOpsDigitalTwin?.clear();
  window.FlowOpsNotifications?.clear();
  window.FlowOpsIntakeFields?.clear();
     window.FlowOpsAnalytics?.clear();

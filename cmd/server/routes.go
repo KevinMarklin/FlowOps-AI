@@ -7,7 +7,7 @@ import (
 
 // Only known page routes serve the application shell. Unknown paths keep 404.
 var sectionPaths = []string{
-	"/requests", "/tickets", "/incidents", "/analytics", "/analytics/assistant", "/optimization", "/administration", "/notifications", "/tasks", "/analytics/processes", "/reports",
+	"/requests", "/tickets", "/incidents", "/analytics", "/analytics/assistant", "/digital-twin", "/optimization", "/administration", "/notifications", "/tasks", "/analytics/processes", "/reports",
 	"/settings/workflows", "/settings/assets", "/settings/governance", "/settings/structure", "/settings/organization", "/settings/knowledge", "/settings/api-check", "/settings/1c",
 	"/settings/connections", "/settings/communication", "/settings/import", "/settings/preview", "/settings/evaluation", "/settings/shadow", "/settings/widget", "/settings/api",
 }

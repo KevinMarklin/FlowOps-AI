@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"regexp"
 	"strings"
 
 	"flowops-ai/internal/analyzer"
@@ -81,7 +82,15 @@ func (h *TicketsHandler) clarificationBudget(ctx context.Context) int {
 	return 3
 }
 
+var exhaustedInstruction = regexp.MustCompile(`(?i)все\s+(?:(?:указанные|предложенные)\s+)?(?:действия|шаги|пункты|рекомендации)[^.?!\n]{0,100}(?:выполн|сделан|сделал|пройден|проверен)`)
+
 func (h *TicketsHandler) prepareDialogueAnswer(ctx context.Context, previous models.Ticket, body string) (*string, bool, *analyzer.AITrace) {
+	// An explicitly exhausted instruction requires human follow-up before
+	// another source selection can restart those same actions.
+	current := strings.ToLower(copilotCurrentRequest(body))
+	if previous.RAGAnswer != nil && exhaustedInstruction.MatchString(current) && (strings.Contains(current, "не помог") || strings.Contains(current, "не сработ") || strings.Contains(current, "результата нет")) {
+		return nil, false, nil
+	}
 	text := dialogueRequestContext(previous, body)
 	var trace *analyzer.AITrace
 	// Consult the approved source before requesting optional incident facts: if
