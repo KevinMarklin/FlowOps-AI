@@ -931,3 +931,4 @@ body[data-role=employee] #ticket-detail [data-dialogue-form] textarea { min-heig
 .ticket-submit-actions .primary-button { flex: 1 1 220px; }
 .ticket-submit-actions #intake-skip { flex: 1 1 220px; text-align: center; padding: 10px 12px; color: var(--blue-dark); }
 .ticket-submit-actions #intake-skip[hidden] { display: none; }
+#ticket-form > #custom-intake { width: 100%; min-width: 0; box-sizing: border-box; }
