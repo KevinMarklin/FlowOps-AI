@@ -911,3 +911,18 @@ html[data-theme=dark] .dialogue-system-note {
   .analytics-ticket-search { grid-template-columns: minmax(0,1fr); }
   #analytics-drilldown .keys-table { font-size: 12px; }
 }
+
+/* A submitted request opens its own continuing support conversation. */
+body[data-role=employee] #ticket-detail { max-width: 1080px; margin-inline: auto; }
+body[data-role=employee] #ticket-detail .page-heading { background: transparent; padding: 20px 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
+body[data-role=employee] #ticket-detail #employee-dialogue { padding: clamp(16px,3vw,32px); }
+body[data-role=employee] #ticket-detail .dialogue-messages { max-height: none; overflow: visible; gap: 24px; padding: 0; margin: 28px 0; }
+body[data-role=employee] #ticket-detail .dialogue-message { width: min(90%,76ch); padding: 20px 24px; border: 1px solid var(--line); border-radius: 4px 16px 16px 16px; }
+body[data-role=employee] #ticket-detail .dialogue-employee { align-self: flex-end; margin-left: 0; border-radius: 16px 4px 16px 16px; }
+body[data-role=employee] #ticket-detail .dialogue-operator { align-self: flex-start; background: var(--surface-soft); }
+body[data-role=employee] #ticket-detail .dialogue-message.dialogue-system { align-self: center; border: 0; background: transparent; }
+body[data-role=employee] #ticket-detail [data-dialogue-form] { padding-top: 20px; border-top: 1px solid var(--line); }
+body[data-role=employee] #ticket-detail [data-dialogue-form] textarea { min-height: 120px; }
+@media(max-width:600px) {
+  body[data-role=employee] #ticket-detail .dialogue-message { width: 100%; max-width: 100%; padding: 16px; }
+}

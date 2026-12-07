@@ -69,7 +69,7 @@
       root.querySelectorAll('[data-dialogue-decision]').forEach(button=>button.disabled=false);
       root.querySelector('[data-dialogue-messages]').replaceChildren();
       root.querySelector('textarea').value=view.drafts.get(id)||'';
-      root.querySelector('[data-dialogue-title]').textContent=operator?`Тикет #${id}`:`Переписка #${id}`;
+      root.querySelector('[data-dialogue-title]').textContent=operator?`Тикет #${id}`:`Диалог со службой поддержки`;
       root.querySelector('[data-dialogue-form]').hidden=true;
       root.querySelector('[data-dialogue-decisions]').hidden=true;
       root.querySelector('[data-dialogue-older]').hidden=true;

@@ -1122,9 +1122,7 @@
       if (problem.value === submittedProblem) { problem.value = ''; resetIntake(); }
       state.currentTicketId = ticket.id;
       state.historyBefore = 0;
-      renderAnalysis(ticket);
-      $('#analysis-result')?.focus({ preventScroll: true });
-      $('#analysis-result')?.scrollIntoView({ behavior: 'auto', block: 'nearest' });
+      navigateTicket(ticket.id);
       toast(`Обращение #${ticket.id} принято`);
       try { await loadHistory(); } catch (_) { if (isCurrentSubmission()) toast('Обращение принято. Список обращений пока не обновился — обновите его позже.'); }
     } catch (error) {
@@ -1290,6 +1288,8 @@
       if (version !== ticketRouteVersion || generation !== sessionGeneration) return;
       $('#ticket-detail-status').textContent = '';
       $('#ticket-detail-title').textContent = `ID ${ticket.id}: ${ticketRowTitle(ticket)}`;
+      $('#ticket-detail-title').setAttribute('tabindex', '-1');
+      $('#ticket-detail-title').focus({preventScroll:true});
       document.title = `Тикет #${ticket.id}: ${ticketRowTitle(ticket)} — FlowOps AI`;
       if (canTab('operator')) {
         const template = document.createElement('template');

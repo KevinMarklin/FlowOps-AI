@@ -48,7 +48,7 @@ function submitHarness() {
  const form = {setAttribute(){},removeAttribute(){},querySelectorAll(){return controls}};
  const rendered=[],messages=[];
  let resolveRequest,rejectRequest;
- const context = {state,sessionGeneration:0,intakeDetails:{},previewIntake:async()=>true,resetIntake(){},prepareTicketRequest:()=>({key:'synthetic',body:'{}'}),api:()=>new Promise((resolve,reject)=>{resolveRequest=resolve;rejectRequest=reject}),renderAnalysis:ticket=>rendered.push(ticket),loadHistory:async()=>{},toast:text=>messages.push(text),$:(selector)=>({'#problem':problem,'#email':{value:'user@example.org'},'.primary-button':button,'#ticket-error':errorBox,'#ticket-progress':progress}[selector]||null)};
+ const context = {state,sessionGeneration:0,intakeDetails:{},previewIntake:async()=>true,resetIntake(){},prepareTicketRequest:()=>({key:'synthetic',body:'{}'}),api:()=>new Promise((resolve,reject)=>{resolveRequest=resolve;rejectRequest=reject}),navigateTicket:id=>rendered.push(id),loadHistory:async()=>{},toast:text=>messages.push(text),$:(selector)=>({'#problem':problem,'#email':{value:'user@example.org'},'.primary-button':button,'#ticket-error':errorBox,'#ticket-progress':progress}[selector]||null)};
  const begin=source.indexOf('  async function submitTicket('),end=source.indexOf('\n  async function loadOperator',begin);
  runInNewContext(source.slice(begin,end)+'\nthis.submit=submitTicket;',context);
  return {context,state,controls,problem,button,errorBox,progress,form,rendered,messages,resolve(value){resolveRequest(value)},reject(error){rejectRequest(error)}};
@@ -77,7 +77,7 @@ test('ordinary profile refresh keeps an in-flight submission attached to its ses
  await new Promise(resolve=>setImmediate(resolve));
  h.state.user={...h.state.user};
  h.resolve({id:42});await pending;
- assert.equal(h.rendered.length,1);
+ assert.deepEqual(h.rendered,[42]);
  assert.equal(h.problem.value,'');
  assert.equal(h.button.disabled,false);
  assert.ok(h.controls.every(field=>!field.disabled));
