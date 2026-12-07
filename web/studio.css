@@ -1,0 +1,63 @@
+/* Workspace, directory and reading surface share the same palette. */
+:root {
+  --directory: #102a43;
+  --directory-text: #eef5f9;
+  --directory-muted: #b7cad9;
+  --directory-active: #144459;
+  --directory-marker: #75d1cd;
+}
+.topbar { border-bottom: 1px solid #4c6575; box-shadow: none; }
+.shell .nav-icon { width: 19px; height: 19px; flex: none; margin-inline-end: 10px; vertical-align: middle; }
+#workspace-navigation .nav-group > .tab { text-align: start; padding-inline: 12px; }
+#workspace-navigation .nav-group-label, #workspace-navigation .settings-group-label {
+  font-size: 13px; letter-spacing: normal; text-transform: none; font-weight: 600;
+}
+@media(min-width:901px) {
+  body:not([data-role=employee]) .shell {
+    max-width: 100%; padding-inline: 0 clamp(20px,4vw,72px); column-gap: clamp(24px,3vw,56px);
+    background: linear-gradient(to right,var(--directory) var(--rail),transparent var(--rail));
+    grid-template-columns: var(--rail) minmax(0,1fr);
+  }
+  body:not([data-role=employee]) #workspace-navigation {
+    width: 100%; box-sizing: border-box; margin: 0; padding: 22px 10px 24px;
+    background: var(--directory); border: 0; gap: 18px; color: var(--directory-text);
+  }
+  #workspace-navigation .nav-group-label, #workspace-navigation .settings-group-label { color: var(--directory-muted); }
+  body:not([data-role=employee]) #workspace-navigation :is(.tab,summary) {
+    color: var(--directory-text); background: transparent; border-radius: 6px;
+  }
+  body:not([data-role=employee]) #workspace-navigation :is(.tab,summary):hover,
+  body:not([data-role=employee]) #workspace-navigation .tab.active {
+    background: var(--directory-active); color: white;
+  }
+  body:not([data-role=employee]) #workspace-navigation .tab.active { box-shadow: inset 3px 0 var(--directory-marker); }
+  #workspace-navigation :focus-visible { outline-color: var(--directory-marker); }
+  #workspace-navigation .nav-icon { color: var(--directory-marker); }
+  body[data-role=employee] .tabs .nav-icon { color: var(--blue-dark); }
+}
+.view .page-heading {
+  position: relative; padding: clamp(18px,2.4vw,36px); margin-block: 0 22px;
+  background: var(--surface-soft); border-inline-start: 4px solid var(--blue);
+  border-radius: 0 16px 16px 0;
+}
+.view .page-heading h1, #employee .page-heading h1 {
+  font-size: clamp(27px,3vw,44px); font-weight: 650; line-height: 1.12; letter-spacing: -.035em;
+}
+.view .page-heading .lede { max-width: 68ch; margin-top: 12px; }
+.view .panel, .view .ticket-card { border-radius: 10px; box-shadow: none; }
+.view .ticket-row { border-radius: 0; margin: 0; border-width: 0 0 1px; }
+.view .ticket-row-summary { background: var(--card); }
+.view .ticket-row-summary:hover { background: var(--surface-soft); }
+.view .dashboard-widget strong, .view time { font-variant-numeric: tabular-nums; }
+.auth-gate { background: linear-gradient(115deg,var(--directory) 0 39%,var(--surface-soft) 39%); }
+.auth-gate .auth-card { border: 1px solid var(--line); padding: clamp(20px,4vw,44px); border-radius: 18px; }
+.auth-brand .brand-logo { background: white; }
+.documentation-page .docs-nav { padding: 16px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.documentation-page .docs-layout main { min-width: 0; max-width: 78ch; }
+.documentation-page .docs-layout main h1 { border-inline-start: 4px solid var(--blue); padding-inline-start: 16px; }
+@media(max-width:900px) {
+  .shell .mobile-nav-toggle { background: var(--directory); color: var(--directory-text); border: 0; }
+  .shell.nav-open #workspace-navigation { box-shadow: 0 4px 16px #102a4314; }
+  .view .page-heading { padding: 18px 16px; margin-bottom: 16px; }
+  .auth-gate { background: linear-gradient(var(--directory) 0 9rem,var(--bg) 9rem); }
+}
