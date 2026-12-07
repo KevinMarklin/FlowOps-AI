@@ -55,7 +55,8 @@
   if(!latest||!current)return;
   previewController?.abort();previewController=new AbortController();
   const signal=previewController.signal,version=++renderEpoch,identity=owner(),widgets=structuredClone(current.config.widgets);
-  $('#dashboard-canvas').innerHTML=widgets.map(w=>{const spanW=Math.min(4,Math.max(1,Number(w.width)||1)),spanH=Math.min(4,Math.max(1,Number(w.height)||1));const isAccent=w.type==='kpi'&&w.metric==='deflection';return `<section class="panel dashboard-widget${isAccent?' dashboard-widget-accent':''}" draggable="true" data-preview-widget="${esc(w.id)}" style="--widget-width:${spanW};--widget-height:${spanH}"><h3>${esc(w.title||(w.type==='kpi'?A().names[w.metric]:dims[w.dimension]))}</h3><div data-widget-content>Расчёт…</div></section>`;}).join('');
+  const compactOverview = !current.id && widgets.length === 8 && widgets.every(w => Number(w.height) === 1) && widgets.slice(0,6).every(w => w.type === 'kpi' && Number(w.width) === 1) && widgets[6].type === 'bar' && Number(widgets[6].width) === 2 && widgets[7].type === 'line' && Number(widgets[7].width) === 4;
+  $('#dashboard-canvas').innerHTML=widgets.map(w=>{const spanW=Math.min(4,Math.max(1,Number(w.width)||1)),spanH=Math.min(4,Math.max(1,Number(w.height)||1));const isAccent=w.type==='kpi'&&w.metric==='deflection';return `<section class="panel dashboard-widget${isAccent?' dashboard-widget-accent':''}" draggable="true" data-compact-overview="${compactOverview}" data-widget-type="${esc(w.type)}" data-preview-widget="${esc(w.id)}" style="--widget-width:${spanW};--widget-height:${spanH}"><h3>${esc(w.title||(w.type==='kpi'?A().names[w.metric]:dims[w.dimension]))}</h3><div data-widget-content>Расчёт…</div></section>`;}).join('');
   const cache=new Map();let cursor=0;
   async function worker(){while(cursor<widgets.length&&!signal.aborted){const w=widgets[cursor++];try{
    let data=latest,comp=latestComparison;

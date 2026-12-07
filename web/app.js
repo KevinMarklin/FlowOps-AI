@@ -806,7 +806,7 @@
       .filter(Boolean)
       .filter(channel => channel.toLowerCase() !== 'web')
       .map(channel => labels[channel.toLowerCase()] || channel))];
-    element.hidden = list.length === 0;
+    element.hidden = true;
     element.innerHTML = list
       .map(
         label =>

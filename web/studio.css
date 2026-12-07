@@ -101,3 +101,44 @@
   .twin-workbench { grid-template-columns: minmax(0,2fr) minmax(240px,1fr); }
   .twin-workbench #twin-detail { position: sticky; top: 16px; }
 }
+
+/* Compact analytical surfaces with a shared metric and chart hierarchy. */
+.topbar .api-status, .topbar #channel-indicators { display: none; }
+#settings-nav .settings-group-title { display: flex; justify-content: space-between; align-items: center; list-style: none; }
+#settings-nav .settings-group-title::after { content: none; border: 0; width: 0; height: 0; }
+#settings-nav .settings-group-title::marker { content: ''; }
+#settings-nav .settings-group-title::-webkit-details-marker { display: none; }
+#settings-nav .settings-group[open] > .settings-group-title { color: var(--directory-marker); }
+#analytics { --analytics-panel: var(--card); }
+#analytics .page-heading { border-bottom: 1px solid var(--line); padding-bottom: 20px; }
+#analytics .page-heading h1 { font-size: clamp(26px,2.4vw,34px); letter-spacing: -.025em; }
+#analytics .analysis-subtitle { font-size: 15px; font-weight: 500; color: var(--muted); margin: 20px 0 12px; }
+#analytics :is(.analysis-controls,.dashboard-settings) { border-radius: 6px; background: var(--analytics-panel); }
+#analytics :is(.analysis-controls,.dashboard-settings) > summary { font-size: 13px; font-weight: 500; }
+#analytics #dashboard-canvas { gap: 0; margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--analytics-panel); align-items: start; }
+#analytics #dashboard-canvas .dashboard-widget { border: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); border-radius: 0; padding: 18px 20px; background: var(--analytics-panel); color: var(--ink); align-self: stretch; }
+#analytics #dashboard-canvas .dashboard-widget h3 { margin: 0 0 10px; font-size: 13px; font-weight: 500; color: var(--muted); }
+#analytics #dashboard-canvas .dashboard-widget[data-widget-type=kpi] { align-self: start; min-height: 132px; }
+#analytics #dashboard-canvas .dashboard-widget-accent :is(h3,p,small) { color: var(--muted); }
+#analytics #dashboard-canvas .dashboard-widget .dashboard-kpi { color: var(--ink); font-size: clamp(26px,2.5vw,36px); font-weight: 600; line-height: 1.2; }
+#analytics #dashboard-canvas .dashboard-widget p { font-size: 12px; margin: 8px 0 0; }
+#analytics .dashboard-bar { display: grid; grid-template-columns: minmax(0,1fr) minmax(60px,1fr); align-items: center; gap: 16px; padding: 8px 0; margin: 0; border-bottom: 1px solid var(--line); }
+#analytics .dashboard-bar > span:first-child { margin: 0; font-size: 12px; line-height: 1.45; }
+#analytics .dashboard-bar > span:last-child { background: var(--surface-selected); color: var(--ink); font-variant-numeric: tabular-nums; border-radius: 2px; padding: 2px 6px; }
+#analytics .dashboard-timeseries .dashboard-line { height: 240px; width: 100%; min-width: 560px; }
+#analytics .dashboard-timeseries figcaption { margin-top: 6px; font-size: 12px; }
+#analytics .dashboard-line .chart-grid line { stroke-dasharray: 3 4; opacity: .7; }
+#analytics .dashboard-line .chart-axis { stroke: var(--line); }
+#analytics :is(.pilot-calculator,.analytics-chart-grid .panel) { border-radius: 6px; }
+@media(max-width:600px) {
+  #analytics #dashboard-canvas .dashboard-widget { padding: 16px; }
+  #analytics .dashboard-timeseries .dashboard-line { height: 210px; }
+  #analytics .dashboard-bar { grid-template-columns: minmax(0,1.3fr) minmax(50px,1fr); gap: 10px; }
+}
+@media(min-width:1100px) {
+  #analytics #dashboard-canvas:has([data-compact-overview=true]) { grid-template-columns: repeat(12,minmax(0,1fr)); }
+  #analytics #dashboard-canvas [data-compact-overview=true][data-widget-type=kpi] { grid-column: span 2; }
+  #analytics #dashboard-canvas [data-compact-overview=true][data-widget-type=line] { grid-column: span 8; order: 1; }
+  #analytics #dashboard-canvas [data-compact-overview=true][data-widget-type=bar] { grid-column: span 4; order: 2; }
+  #analytics #dashboard-canvas [data-compact-overview=true][data-widget-type=bar] [data-widget-content] { display: grid; grid-template-columns: minmax(0,1fr); gap: 0; }
+}
