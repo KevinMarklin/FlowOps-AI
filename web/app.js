@@ -1005,7 +1005,6 @@
   function resetIntake() {
     intakeEpoch++; intakeMessage = ''; intakeDetails = {};
     const panel = $('#intake-panel'); if (panel) panel.hidden = true;
-    const skip = $('#intake-skip'); if (skip) skip.hidden = true;
     const fields = $('#intake-fields'); if (fields) fields.replaceChildren();
     const label = $('#ticket-form .primary-button span'); if (label) label.textContent = 'Продолжить';
   }
@@ -1025,12 +1024,16 @@
   async function previewIntake(message) {
     if (message !== intakeMessage) { resetIntake(); intakeMessage = message; }
     collectIntake();
+    const hasUnanswered = $$('#intake-fields input').some(input => !input.value.trim());
+    if ($('#intake-panel')?.hidden === false && hasUnanswered) {
+      intakeDetails.skip = true;
+      return true;
+    }
     const epoch = intakeEpoch;
     const plan = await api('/api/v1/intake/preview', { method: 'POST', body: JSON.stringify({message, details: intakeDetails}) });
     if (epoch !== intakeEpoch) return false;
     if (plan.ready) return true;
     $('#intake-panel').hidden = false;
-    const skip = $('#intake-skip'); if (skip) skip.hidden = false;
     $('#intake-title').textContent = plan.title;
     // Preserve answers and keyboard focus when another validation pass is needed.
     const keys = new Set($$('#intake-fields input').map(input => input.dataset.intakeKey));
@@ -1100,7 +1103,7 @@
     const submissionUser = state.user?.id;
     const submissionRole = state.user?.role;
     const isCurrentSubmission = () => submissionSession === sessionGeneration && state.user?.id === submissionUser && state.user?.role === submissionRole;
-    const controls = [...(form.querySelectorAll?.('#intake-fields input, #intake-skip') || [])];
+    const controls = [...(form.querySelectorAll?.('#intake-fields input') || [])];
     controls.forEach(field => { field.disabled = true; });
     const progress = $('#ticket-progress');
     if (progress) { progress.textContent = 'Проверяем, хватает ли сведений для обращения…'; progress.hidden = false; }
@@ -2238,7 +2241,6 @@
     );
 
     on($('#problem'), 'input', resetIntake);
-    on($('#intake-skip'), 'click', () => { if ($('#ticket-form .primary-button')?.disabled) return; collectIntake(); intakeDetails.skip = true; $('#ticket-form')?.requestSubmit(); });
     on($('#ticket-form'), 'submit', submitTicket);
     on($('#email'), 'change', loadHistory);
     on($('#refresh-history'), 'click', () => { state.historyBefore = 0; loadHistory(); });

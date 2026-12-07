@@ -15,16 +15,16 @@ function harness(){
  let request;
  const context={crypto:webcrypto,state:{pendingTicket:null},document:{createElement:element},$:(selector)=>elements.get(selector),$$:()=>inputs,escapeHTML:text=>text,api:async(path,options)=>{request=JSON.parse(options.body);return {title:'Помощь в аудитории',ready:false,fields:[{key:'location',label:'Где нужна помощь?',hint:'Корпус и аудитория'},{key:'tried',label:'Что уже проверили?',hint:'Проверки'}]}}};
  const begin=source.indexOf('  let intakeEpoch'),end=source.indexOf('\n  async function submitTicket',begin);
- runInNewContext(source.slice(begin,end)+'\nthis.preview=previewIntake;this.reset=resetIntake;this.prepare=prepareTicketRequest;',context);
+ runInNewContext(source.slice(begin,end)+'\nthis.preview=previewIntake;this.reset=resetIntake;this.prepare=prepareTicketRequest;this.details=()=>intakeDetails;',context);
  return {context,elements,inputs,get request(){return request}};
 }
-test('clarification retains completed answers and focuses only a missing field',async()=>{
+test('ordinary submission preserves answered clarifications and skips empty fields',async()=>{
  const h=harness();assert.equal(await h.context.preview('Проектор'),false);
  assert.equal(h.inputs.length,2);assert.equal(h.elements.get('#intake-panel').hidden,false);
  h.inputs[0].value='Корпус А, аудитория 313';
- await h.context.preview('Проектор');
+ assert.equal(await h.context.preview('Проектор'),true);
  assert.equal(h.inputs.length,2);assert.equal(h.inputs[0].value,'Корпус А, аудитория 313');
- assert.equal(h.request.details.location,'Корпус А, аудитория 313');assert.equal(h.inputs[1].focused,true);
+ assert.equal(h.context.details().location,'Корпус А, аудитория 313');assert.equal(h.context.details().skip,true);
 });
 test('editing or clearing request ignores stale clarification responses',async()=>{
  const h=harness();let finish;
@@ -114,5 +114,15 @@ test('model questions preserve their text and answers across contextual rounds',
  assert.equal(Object.hasOwn(sent[2].details,first.key),false);
  h.inputs[0].value='';
  await h.context.preview('Нужен отчёт о выдачах');
- assert.equal(sent[3].details.answers.some(item=>item.key===first.key),false);
+ assert.equal(sent.length,3);
+ assert.equal(h.context.details().answers.some(item=>item.key===first.key),false);
+ assert.equal(h.context.details().skip,true);
+});
+
+test('all clarification fields may be left blank on ordinary submission',async()=>{
+ const h=harness();
+ assert.equal(await h.context.preview('Проектор'),false);
+ assert.equal(await h.context.preview('Проектор'),true);
+ assert.equal(h.context.details().skip,true);
+ assert.equal(h.inputs.every(input=>!input.value),true);
 });
