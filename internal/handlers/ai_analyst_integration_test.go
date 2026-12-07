@@ -3,7 +3,9 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -115,5 +117,52 @@ func TestAnalyticsOpenFilterIncludesNewAndInProgress(t *testing.T) {
 	var report AnalyticsReport
 	if json.Unmarshal(w.Body.Bytes(), &report) != nil || *report.Metrics["total"].Value != 2 || *report.Metrics["new"].Value != 1 || *report.Metrics["active"].Value != 2 {
 		t.Fatal("wrong open cohort", w.Body.String())
+	}
+}
+func TestAnalyticsTicketSearchPagesWithinCohort(t *testing.T) {
+	db := replyTestDB(t)
+	ctx := security.WithPrincipal(context.Background(), security.Principal{ID: "reader", TenantID: "ticket-search", Role: "admin"})
+	for i := 0; i < 8; i++ {
+		if _, err := db.Exec(ctx, `INSERT INTO tickets(tenant_id,raw_text,subject,status) VALUES('ticket-search',$1,$1,'new')`, fmt.Sprintf("Обращение %d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := NewTicketsHandler(db, nil, nil)
+	request := func(query string) AnalyticsReport {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.Analytics(w, httptest.NewRequest("GET", "/api/analytics/explore?ticket_limit=5"+query, nil).WithContext(ctx))
+		if w.Code != 200 {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		var report AnalyticsReport
+		if err := json.Unmarshal(w.Body.Bytes(), &report); err != nil {
+			t.Fatal(err)
+		}
+		return report
+	}
+	first := request("")
+	if len(first.Tickets) != 5 || first.NextCursor == 0 || *first.Metrics["total"].Value != 8 {
+		t.Fatal("wrong first page", first)
+	}
+	second := request(fmt.Sprintf("&before_id=%d", first.NextCursor))
+	if len(second.Tickets) != 3 || second.NextCursor != 0 || second.Tickets[0].ID >= first.NextCursor {
+		t.Fatal("wrong second page", second)
+	}
+	found := request("&ticket_q=" + url.QueryEscape("Обращение 0"))
+	if len(found.Tickets) != 1 || *found.Metrics["total"].Value != 8 {
+		t.Fatal("search changed metrics or lost result", found)
+	}
+	byID := request(fmt.Sprintf("&ticket_q=%d", found.Tickets[0].ID))
+	if len(byID.Tickets) != 1 {
+		t.Fatal("ID search failed", byID)
+	}
+	if got := request("&ticket_status=closed"); len(got.Tickets) != 0 || *got.Metrics["total"].Value != 8 {
+		t.Fatal("list status changed cohort", got)
+	}
+	w := httptest.NewRecorder()
+	h.Analytics(w, httptest.NewRequest("GET", "/api/analytics/explore?ticket_limit=0", nil).WithContext(ctx))
+	if w.Code != 400 {
+		t.Fatal("invalid limit accepted", w.Code)
 	}
 }

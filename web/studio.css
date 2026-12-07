@@ -888,3 +888,26 @@ html[data-theme=dark] .dialogue-system-note {
   #analytics #dashboard-canvas [data-compact-overview=true][data-widget-type=bar] { grid-column: span 6; order: 2; }
   #analytics #dashboard-canvas [data-compact-overview=true][data-widget-type=bar] [data-widget-content] { display: grid; grid-template-columns: minmax(0,1fr); gap: 0; }
 }
+
+/* The demo switcher gets a full row before the header becomes crowded. */
+@media(min-width:601px) and (max-width:1100px) {
+  .topbar { flex-wrap: wrap; }
+  .topbar .topbar-right { display: flex; flex: 1 1 100%; flex-wrap: wrap; min-width: 0; gap: 10px; }
+  .topbar #demo-role-switcher { display: flex; flex: 1 0 100%; flex-wrap: nowrap; height: auto; min-height: 44px; width: 100%; max-width: 100%; box-sizing: border-box; order: 10; }
+  .topbar #demo-role-switcher .demo-role-pill { flex: 1; min-height: 44px; height: auto; white-space: nowrap; }
+}
+@media(max-width:600px) {
+  .topbar #demo-role-switcher { flex-wrap: nowrap; min-width: 0; box-sizing: border-box; height: auto; }
+}
+.analytics-ticket-search { display: grid; grid-template-columns: minmax(0,2fr) minmax(140px,1fr) auto; gap: 12px; align-items: end; margin: 18px 0 8px; }
+.analytics-ticket-search label { display: grid; gap: 6px; font-size: 13px; }
+#analytics-drilldown .keys-table { table-layout: fixed; width: 100%; min-width: 0; }
+#analytics-drilldown .keys-table th:first-child { width: 44%; }
+#analytics-drilldown .keys-table :is(td,th) { white-space: normal; overflow-wrap: anywhere; }
+.analytics-methods-panel > summary { cursor: pointer; min-height: 44px; font-weight: 500; color: var(--muted); }
+.analytics-methods-panel[open] > summary { margin-bottom: 20px; color: var(--ink); }
+.analytics-methods-panel .table-wrap { max-height: 480px; overflow: auto; }
+@media(max-width:600px) {
+  .analytics-ticket-search { grid-template-columns: minmax(0,1fr); }
+  #analytics-drilldown .keys-table { font-size: 12px; }
+}
