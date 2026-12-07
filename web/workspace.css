@@ -110,15 +110,12 @@ button:disabled{opacity:.55;cursor:not-allowed}
 #ticket-detail-title{font-size:clamp(24px,3vw,32px);line-height:1.35;overflow-wrap:anywhere}
 #ticket-detail .ticket-card{padding:24px}
 #ticket-detail .ticket-summary,#ticket-detail .operator-reply.existing,#ticket-detail [data-dialogue-title],#ticket-detail [data-dialogue-collapse],#ticket-detail #operator-dialogue [data-dialogue-form]{display:none}
-#ticket-detail .ticket-dialogue{margin:24px 0;padding:0;border:0;box-shadow:none;background:transparent}
+#ticket-detail .ticket-dialogue{margin:0;box-shadow:none}
+#ticket-detail .ticket-card>.ticket-dialogue{margin:20px 0;padding:0;border:0;background:transparent}
 #ticket-detail .dialogue-messages{max-height:none;overflow:visible;padding:0}
-#ticket-detail .dialogue-message{max-width:88%;width:100%;box-sizing:border-box}
-#ticket-detail .dialogue-employee{align-self:flex-start;margin:0}
-#ticket-detail .dialogue-operator,#ticket-detail .dialogue-assistant{align-self:flex-end}
-#ticket-detail .dialogue-system{align-self:center}
 #ticket-detail .dialogue-header{margin-bottom:16px}
 #ticket-detail .ticket-dialogue textarea{height:128px;max-height:320px;overflow-y:auto}
-@media(max-width:600px){#ticket-detail .ticket-card{padding:18px}#ticket-detail .dialogue-message{max-width:100%}}
+@media(max-width:600px){#ticket-detail .ticket-card{padding:18px}}
 
 .ticket-card .reply-composer{display:flex;flex-direction:column;align-items:stretch;gap:12px}
 .reply-composer .rag-check{order:1}

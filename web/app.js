@@ -114,6 +114,9 @@
     builderDirty.style = false; builderDirty.widget = false; builderDirty.channels = false;
     clearTimeout(toastTimer);
     $('#user-settings')?.close();
+    $$('dialog.ui-drawer').forEach(dialog => { if (dialog.open) dialog.close(); });
+    const notifBadge = $('#topbar-notifications-badge');
+    if (notifBadge) { notifBadge.hidden = true; notifBadge.textContent = ''; }
     clearPersonalCodes();
     if ($('#settings-nav')) $('#settings-nav').open = false;
     workState = { id: null, seconds: 0, running: false, busy: false, activity: 0 };
@@ -140,16 +143,41 @@
  if(panel==='evaluation')queueMicrotask(()=>window.FlowOpsEvaluation?.refresh());
  if(panel==='shadow')queueMicrotask(()=>window.FlowOpsShadow?.refresh());
     $$('#builder [data-settings-section]').forEach(section => { section.hidden = section.dataset.settingsSection !== panel; });
-    const button = $(`#settings-nav [data-settings-panel="${panel}"]`);
+    const button = $(`[data-settings-panel="${panel}"]`);
     const title = $('#builder .page-heading h1');
     if (title && button) title.textContent = button.textContent;
+  }
+
+  function syncTopbarShortcuts(activeTabName = '') {
+    const newReq = $('#topbar-new-request');
+    const notif = $('#topbar-notifications');
+    if (newReq) {
+      const isActive = activeTabName === 'employee';
+      newReq.classList.toggle('active', isActive);
+      newReq.setAttribute('aria-current', isActive ? 'page' : 'false');
+    }
+    if (notif) {
+      const isActive = activeTabName === 'notifications';
+      notif.classList.toggle('active', isActive);
+      notif.setAttribute('aria-current', isActive ? 'page' : 'false');
+    }
   }
 
   function applyRoleUI(selectDefault = true) {
     const role = state.user?.role;
     document.body.dataset.role = role || '';
     $$('.tab').forEach(tab => { tab.hidden = !canTab(tab.dataset.tab, tab.dataset.settingsPanel || ''); });
-    $$('[data-admin-only]').forEach(element => { element.hidden = role !== 'admin'; });
+    $$('[data-admin-only]:not(.tab)').forEach(element => { element.hidden = role !== 'admin'; });
+    const empTab = $('.tab[data-tab="employee"]');
+    if (empTab) empTab.textContent = role === 'employee' ? 'Помощь в работе' : 'Мои обращения';
+    const tasksTab = $('.tab[data-tab="workflow-tasks"]');
+    if (tasksTab) tasksTab.textContent = role === 'employee' ? 'Мои задачи' : 'Задачи и согласования';
+    const topbarNew = $('#topbar-new-request');
+    if (topbarNew) topbarNew.hidden = !(canTab('employee') && role !== 'employee');
+    const topbarNotif = $('#topbar-notifications');
+    if (topbarNotif) topbarNotif.hidden = !canTab('notifications');
+    $$('[data-settings-group]').forEach(group => { group.hidden = ![...group.querySelectorAll('.tab')].some(tab => !tab.hidden); });
+    $$('[data-nav-group]').forEach(group => { group.hidden = ![...group.querySelectorAll('.tab')].some(tab => !tab.hidden); });
     const label = $('#role-label');
     if (label) label.textContent = roleNames[role] || '';
     const email = $('#email');
@@ -174,6 +202,7 @@
       $$('.tab').forEach(item => item.setAttribute('aria-current', item === tab ? 'page' : 'false'));
       if (!selectDefault) tab?.click();
     }
+    syncTopbarShortcuts($('.tab.active')?.dataset?.tab || '');
   }
 
   let analyticsLoading = false;
@@ -573,7 +602,9 @@
     try {
       const status = await api('/api/v1/profile/bots');
       if (!dialog.open || epoch !== settingsEpoch) return;
-      $('#settings-access-hint').hidden = status.can_connect;
+      const hint = $('#settings-access-hint');
+      if (hint) hint.hidden = status.can_connect;
+      dialog.classList?.toggle('no-bot-link', !status.can_connect);
       $$('[data-personal-channel]').forEach(row => {
         const connection = status.channels[row.dataset.personalChannel] || {};
         $('[data-link-status]', row).textContent = connection.connected ? 'Аккаунт подключён' : connection.linked ? 'Нужно подключить заново: доступ или пароль изменились' : 'Не подключён';
@@ -591,6 +622,9 @@
     $('#settings-identity').textContent = `${state.user?.display_name || ''} · ${state.user?.email || ''}`;
     setSiteTheme(document.documentElement.dataset.theme);
     $('#user-settings-error').hidden = true;
+    const canBots = state.user?.role === 'employee';
+    $('#user-settings').classList.toggle('no-bot-link', !canBots);
+    $('#settings-access-hint').hidden = canBots;
     $('#user-settings').showModal();
     loadPersonalLinks();
     settingsRefresh = setInterval(loadPersonalLinks, 5000);
@@ -1207,7 +1241,8 @@
     try { tab?.click(); } finally { restoringSectionRoute = false; }
     // Keep QR parameters on the intake URL; inaccessible routes resolve to a permitted section.
     const path = window.FlowOpsRoutes.path(tab?.dataset.tab, tab?.dataset.settingsPanel);
-    if (path && (!route || !canTab(route.tab, route.panel || ''))) history.replaceState({}, '', path + (location.pathname === '/' ? location.search : ''));
+    const cleanPathname = location.pathname.replace(/\/$/, '') || '/';
+    if (path && (!route || !canTab(route.tab, route.panel || '') || path !== cleanPathname)) history.replaceState({}, '', path + (location.pathname === '/' ? location.search : ''));
   }
   let ticketRouteVersion = 0;
   function navigateTicket(id) {
@@ -2082,12 +2117,13 @@
         $$('.tab, .view').forEach(element => element.classList.remove('active'));
         tab.classList.add('active');
         if (tab.closest('#settings-nav')) {
-          $('#settings-nav').open = window.innerWidth > 850;
+          $('#settings-nav').open = window.innerWidth > 900;
         } else if ($('#settings-nav')?.open) {
           $('#settings-nav').open = false;
         }
         if (tab.dataset.tab === 'builder') selectSettingsPanel(tab.dataset.settingsPanel);
         $$('.tab').forEach(item => item.setAttribute('aria-current', item === tab ? 'page' : 'false'));
+        syncTopbarShortcuts(tab.dataset.tab);
         const view = $(`#${tab.dataset.tab}`);
         if (view) {
           view.classList.add('active');
