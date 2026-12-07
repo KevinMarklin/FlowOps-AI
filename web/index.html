@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="/ticket-rows.css?v=1">
   <link rel="stylesheet" href="/wow.css?v=2">
   <link rel="stylesheet" href="/refresh.css?v=shell-2">
-  <link rel="stylesheet" href="/studio.css?v=9">
+  <link rel="stylesheet" href="/studio.css?v=10">
   <script src="/navigation.js?v=shell-1" defer></script>
   <script src="/ui-components.js?v=1" defer></script>
   <link rel="icon" type="image/png" href="/assets/flowops-mark.png">
@@ -155,11 +155,9 @@
             <div class="intake-heading"><div><h3 id="intake-title">Подготовим заявку</h3><p>Эти ответы получит специалист вместе с вашим сообщением.</p></div><span class="intake-marker">Уточнение</span></div>
             <div id="intake-fields" class="intake-fields"></div>
             <p class="field-help">Не указывайте пароли, коды доступа и документы. Если ответа нет, напишите «Не знаю».</p>
-            <button id="intake-skip" type="button" class="intake-skip">Передать без оставшихся уточнений</button>
-            <button id="intake-cancel" type="button" class="secondary-button">Вернуться к описанию</button>
             </section>
             <p id="ticket-error" class="form-error" role="alert" hidden></p>
-            <button class="primary-button" type="submit"><span>Продолжить</span></button>
+            <div class="ticket-submit-actions"><button class="primary-button" type="submit"><span>Продолжить</span></button><button id="intake-skip" type="button" class="intake-skip" hidden>Передать без оставшихся уточнений</button></div>
             <p id="ticket-progress" class="field-help" role="status" hidden>Анализируем проблему и проверяем базу регламентов…</p>
           </form>
         </div>
@@ -323,7 +321,7 @@
    </main>
   <footer class="site-footer"><nav aria-label="Справочные ссылки"><a href="/documentation">Документация</a><a href="/license">Лицензия Apache 2.0</a><a href="/documentation/data">Обработка данных</a><a href="/documentation/troubleshooting">Помощь</a></nav><p>© 2026 Авторы FlowOps AI. Проект распространяется по Apache License 2.0. Сторонние компоненты сохраняют свои лицензии.</p><a href="https://github.com/KevinMarklin/FlowOps-AI" target="_blank" rel="noopener noreferrer">GitHub</a></footer>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-    <script src="/routes.js?v=shell-1"></script><script src="/wow.js?v=3"></script><script src="/app.js?v=ticket-conversation-1"></script>
+    <script src="/routes.js?v=shell-1"></script><script src="/wow.js?v=3"></script><script src="/app.js?v=intake-actions-1"></script>
     <script src="/dialogue.js?v=ticket-conversation-1"></script>
 <script src="/platform.js?v=1"></script>
 <script src="/analytics.js?v=recent-beta112-4"></script>

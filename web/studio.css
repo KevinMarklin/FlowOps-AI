@@ -926,3 +926,8 @@ body[data-role=employee] #ticket-detail [data-dialogue-form] textarea { min-heig
 @media(max-width:600px) {
   body[data-role=employee] #ticket-detail .dialogue-message { width: 100%; max-width: 100%; padding: 16px; }
 }
+
+.ticket-submit-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.ticket-submit-actions .primary-button { flex: 1 1 220px; }
+.ticket-submit-actions #intake-skip { flex: 1 1 220px; text-align: center; padding: 10px 12px; color: var(--blue-dark); }
+.ticket-submit-actions #intake-skip[hidden] { display: none; }
