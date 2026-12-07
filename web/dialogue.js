@@ -7,6 +7,13 @@
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const key = () => `message-${crypto.randomUUID()}`;
 
+  function splitEmployeeMessage(raw) {
+    const text = String(raw ?? '').replace(/\r\n/g, '\n');
+    const match = text.match(/\n*(Уточнения пропущены:\s*[^\n]*)\s*$/i);
+    if (!match) return { text, skippedNote: '' };
+    return { text: text.slice(0, match.index).replace(/\n+$/, ''), skippedNote: match[1].trim() };
+  }
+
   function replyRequest(id, body) {
     const previous = replyRequests.get(String(id));
     if (previous?.body === body) return previous;
@@ -116,16 +123,15 @@
       if(!row){
         row=document.createElement('article');row.dataset.messageId=message.id;row.className=`dialogue-message dialogue-${message.role}`;
         const role={employee:'Сотрудник',assistant:'Помощник · ответ по регламенту',operator:'Специалист',system:'Статус'}[message.role]||'Сообщение';
-        const visibleBody=message.role==='employee' ? (message.display_body || message.body) : message.body;
-        const body=message.role==='assistant'?api().regulation(visibleBody):escape(visibleBody);
-        row.innerHTML=`<header><strong>${role}</strong><time datetime="${escape(message.created_at)}">${escape(new Date(message.created_at).toLocaleString('ru-RU'))}</time></header><div class="dialogue-body">${body}</div>`;
+        const parts=message.role==='employee'?splitEmployeeMessage(message.body):{text:message.body,skippedNote:''};
+        const body=message.role==='assistant'?api().regulation(parts.text):escape(parts.text);
+        row.innerHTML=`<header><strong>${role}</strong><time datetime="${escape(message.created_at)}">${escape(new Date(message.created_at).toLocaleString('ru-RU'))}</time></header><div class="dialogue-body">${body}</div>${parts.skippedNote?`<p class="dialogue-system-note" role="note">${escape(parts.skippedNote)}</p>`:''}`;
         if(!view.operator&&api().canRate()&&['assistant','operator'].includes(message.role)){
           const rating=document.createElement('details');rating.className='answer-rating';
           rating.innerHTML=`<summary>Оценить ответ${message.rating?` · ${message.rating}/5`:''}</summary><div role="group" aria-label="Оценка ответа от 1 до 5">${[1,2,3,4,5].map(score=>`<button type="button" class="secondary-button" data-rating-score="${score}" aria-pressed="${score===message.rating}" aria-label="Оценка ${score} из 5">${score}</button>`).join('')}</div><label>Комментарий к оценке (необязательно)<textarea rows="2" maxlength="1000">${escape(message.rating_comment||'')}</textarea></label><button type="button" class="secondary-button" data-rating-save data-rating-score="${message.rating||0}" ${message.rating?'':'disabled'}>Сохранить оценку и комментарий</button><p class="field-help" data-rating-status role="status"></p>`;
           row.append(rating);
         }
       }
-      if(message.role==='employee'&&message.display_body)row.querySelector('.dialogue-body').textContent=message.display_body;
       if(row!==cursor)list.insertBefore(row,cursor);else cursor=cursor.nextElementSibling;
       if(view.operator&&message.rating){let rating=row.querySelector('[data-employee-rating]');if(!rating){rating=document.createElement('p');rating.dataset.employeeRating='';rating.className='field-help';row.append(rating);}rating.textContent=`Оценка сотрудника: ${message.rating}/5${message.rating_comment?` · ${message.rating_comment}`:''}`;}
     }

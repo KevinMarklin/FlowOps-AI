@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"flowops-ai/internal/knowledge"
 	"flowops-ai/internal/security"
@@ -176,7 +178,7 @@ func (a *Analyzer) AnalyzeWithSender(ctx context.Context, rawText, sender string
 				slog.Error(fmt.Sprintf("[AI] %s failed: %s -> switching to fallback", providerName, security.SafeLogError(err)))
 				continue
 			}
-			result.ExtractedSummary = security.MaskPII(result.ExtractedSummary).MaskedText
+			result.ExtractedSummary = normalizeExtractedSummary(security.MaskPII(result.ExtractedSummary).MaskedText)
 			result.PIIMaskedCount, result.PIIMaskedTypes = masked.MaskedCount, masked.MaskedTypes
 			releaseClassificationSlot()
 			result = a.attachSafeAnswer(ctx, result, rawText, builderConfig)
@@ -193,7 +195,7 @@ func (a *Analyzer) AnalyzeWithSender(ctx context.Context, rawText, sender string
 	// External capacity limits must not disable local classification for every channel.
 	result := a.analyzeHeuristicallyForBuilder(rawText, builderConfig)
 	result = a.attachSafeAnswer(ctx, result, rawText, builderConfig)
-	result.ExtractedSummary = security.MaskPII(result.ExtractedSummary).MaskedText
+	result.ExtractedSummary = normalizeExtractedSummary(security.MaskPII(result.ExtractedSummary).MaskedText)
 	result.PIIMaskedCount = masked.MaskedCount
 	result.PIIMaskedTypes = masked.MaskedTypes
 	result.Trace = buildAITrace("Локальный анализатор", "heuristic", time.Since(started).Milliseconds(), masked, result.Trace)
@@ -244,7 +246,7 @@ func (a *Analyzer) AnalyzeSandbox(ctx context.Context, message string) Result {
 			if err != nil {
 				continue
 			}
-			result.ExtractedSummary = security.MaskPII(result.ExtractedSummary).MaskedText
+			result.ExtractedSummary = normalizeExtractedSummary(security.MaskPII(result.ExtractedSummary).MaskedText)
 			result.PIIMaskedCount = masked.MaskedCount
 			result.PIIMaskedTypes = masked.MaskedTypes
 			releaseClassificationSlot()
@@ -258,7 +260,7 @@ func (a *Analyzer) AnalyzeSandbox(ctx context.Context, message string) Result {
 	}
 	result := a.analyzeHeuristicallyForBuilder(message, builderConfig)
 	result = a.attachSafeAnswer(ctx, result, message, builderConfig)
-	result.ExtractedSummary = security.MaskPII(result.ExtractedSummary).MaskedText
+	result.ExtractedSummary = normalizeExtractedSummary(security.MaskPII(result.ExtractedSummary).MaskedText)
 	result.PIIMaskedCount = masked.MaskedCount
 	result.PIIMaskedTypes = masked.MaskedTypes
 	result.Trace = buildAITrace("Локальный анализатор", "heuristic", time.Since(started).Milliseconds(), masked, result.Trace)
@@ -531,15 +533,50 @@ func hasAny(text string, terms ...string) bool {
 	return false
 }
 
-func summarize(text string) string {
-	for _, sep := range []string{"\n\nУточнения заявителя:", "\n\nУточнения пропущены:", "\n\nОбъект:"} {
+var (
+	intakeTailRegex      = regexp.MustCompile(`(?i)\s*(?:Уточнения\s+(?:заявителя|пропущены)|Объект)\s*:[\s\S]*$`)
+	leadingGreetingRegex = regexp.MustCompile(`(?i)^(?:всем\s+привет|добрый\s+день|доброе\s+утро|добрый\s+вечер|доброго\s+времени\s+суток|привет(?:ик)?|здраст[еь]?|здрасьте|здравствуйте|подскажите(?:\s+пожалуйста)?|помогите(?:\s+пожалуйста)?|срочно|пожалуйста|пжлст|пж|плиз|ну|короче)(?:[!,.?\s:-]+|$)`)
+)
+
+func capitalizeFirstRune(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	r, size := utf8.DecodeRuneInString(s)
+	if r == utf8.RuneError && size <= 1 {
+		return s
+	}
+	return string(unicode.ToUpper(r)) + s[size:]
+}
+
+func stripSummaryTails(text string) string {
+	for _, sep := range []string{"\n\nУточнения заявителя:", "\n\nУточнения пропущены:", "\nУточнения пропущены:", "\n\nОбъект:"} {
 		if cut, _, found := strings.Cut(text, sep); found {
 			text = cut
 		}
 	}
+	text = intakeTailRegex.ReplaceAllString(text, "")
+	return strings.TrimSpace(text)
+}
+
+func normalizeExtractedSummary(summary string) string {
+	cleaned := stripSummaryTails(summary)
+	cleaned = strings.Join(strings.Fields(cleaned), " ")
+	return capitalizeFirstRune(cleaned)
+}
+
+func summarize(text string) string {
+	text = stripSummaryTails(text)
 	text = security.MaskPII(text).MaskedText
 	text = strings.Join(strings.Fields(text), " ")
-	text = regexp.MustCompile(`(?i)^(?:срочно|помогите|здравствуйте|добрый день)[!,.?\s:-]+`).ReplaceAllString(text, "")
+	for {
+		trimmed := strings.TrimSpace(leadingGreetingRegex.ReplaceAllString(text, ""))
+		if trimmed == "" || trimmed == text {
+			break
+		}
+		text = trimmed
+	}
 	sentences := regexp.MustCompile(`[.!?]+`).Split(text, -1)
 	parts := make([]string, 0, 2)
 	for _, sentence := range sentences {
@@ -551,9 +588,23 @@ func summarize(text string) string {
 			break
 		}
 	}
-	text = strings.Join(parts, ". ")
-	if len([]rune(text)) > 240 {
-		text = string([]rune(text)[:240])
+	if len(parts) > 0 {
+		text = strings.Join(parts, ". ")
 	}
-	return strings.TrimSpace(text) + "."
+	text = capitalizeFirstRune(text)
+	if text == "" {
+		return "Обращение требует уточнения."
+	}
+	if runes := []rune(text); len(runes) > 240 {
+		cut := string(runes[:240])
+		if idx := strings.LastIndex(cut, " "); idx > 40 {
+			cut = cut[:idx]
+		}
+		text = strings.TrimRight(cut, " ,;:-—–")
+	}
+	text = strings.TrimRight(text, ".!? ")
+	if text == "" {
+		return "Обращение требует уточнения."
+	}
+	return text + "."
 }

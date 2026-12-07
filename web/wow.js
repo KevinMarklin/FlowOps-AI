@@ -165,7 +165,7 @@
   }
 
   function attachAITrace(container, ticket, options = {}) {
-    if (!container || !ticket?.ai_trace) return null;
+    if (!container || !ticket?.ai_trace || api()?.role?.() === 'employee') return null;
     container.querySelector('.ai-trace-card')?.remove();
     const html = renderAITrace(ticket, options);
     if (!html) return null;

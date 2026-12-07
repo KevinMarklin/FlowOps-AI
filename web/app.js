@@ -752,12 +752,34 @@
   }
 
   function regulationMarkup(value) {
-    let text = String(value || '');
-    const source = text.match(/\n\n\[Источник: «([^\n]+)» \(knowledge_base\/[^\n]+\)\]$/);
-    if (source) text = text.slice(0, source.index);
-    // Escape first; only the two explicit text-formatting patterns become HTML.
-    const body = escapeHTML(text).replace(/^#{1,6} (.+)$/gm, '<strong>$1</strong>').replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
-    return `${body}${source ? `<span class="regulation-source">Регламент: ${escapeHTML(source[1])}</span>` : ''}`;
+    let text = String(value || '').replace(/\r\n/g, '\n').trim();
+    const source = text.match(/\n*\[Источник:\s*«?([^\n\]»]+)»?(?:\s*\([^)\n]+\))?\]\s*$/i);
+    if (source) text = text.slice(0, source.index).trim();
+    // Escape first; only explicit safe Markdown formatting becomes HTML.
+    const inline = line => escapeHTML(line)
+      .replace(/`([^`\n]+)`/g, '<code class="md-code">$1</code>')
+      .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/__([^_\n]+)__/g, '<strong>$1</strong>');
+    const blocks = [];
+    let listType = '', listItems = [], para = [];
+    const flushPara = () => { if (para.length) { blocks.push(`<p class="md-p">${para.map(inline).join('<br>')}</p>`); para = []; } };
+    const flushList = () => { if (listItems.length) { blocks.push(`<${listType} class="md-list">${listItems.map(item => `<li>${inline(item)}</li>`).join('')}</${listType}>`); listItems = []; listType = ''; } };
+    for (const line of text.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed) { flushPara(); flushList(); continue; }
+      const h = trimmed.match(/^#{1,6}\s+(.+)$/);
+      if (h) { flushPara(); flushList(); blocks.push(`<p class="md-heading"><strong>${inline(h[1])}</strong></p>`); continue; }
+      const ul = trimmed.match(/^[-*•]\s+(.+)$/);
+      if (ul) { flushPara(); if (listType && listType !== 'ul') flushList(); listType = 'ul'; listItems.push(ul[1]); continue; }
+      const ol = trimmed.match(/^\d+[.)]\s+(.+)$/);
+      if (ol) { flushPara(); if (listType && listType !== 'ol') flushList(); listType = 'ol'; listItems.push(ol[1]); continue; }
+      flushList();
+      para.push(trimmed);
+    }
+    flushPara();
+    flushList();
+    const showSource = Boolean(source) && state.user?.role !== 'employee';
+    return `${blocks.join('')}${showSource ? `<span class="regulation-source">Регламент: ${escapeHTML(source[1].trim())}</span>` : ''}`;
   }
 
   function statusLabel(value) {
@@ -944,9 +966,10 @@
     const title = operatorReply ? 'Ответ специалиста' : complete ? 'Обращение решено' : waiting ? 'Нашли инструкцию для вас' : 'Передано специалисту';
     const description = operatorReply ? 'Ответ сохранён в переписке ниже. Продолжайте диалог или подтвердите решение.' : complete ? 'Обращение закрыто. Решение останется в истории.' : waiting ? 'Выполните действия из регламента и сообщите, помогли ли они.' : ticket.rag_answer ? 'Регламент не помог. Специалист выбранного отдела продолжит работу.' : 'Готового регламента нет. Обращение направлено в нужный отдел.';
     const next = !complete && !waiting && !operatorReply ? '<p class="next-action">Переписка доступна ниже. Пока обращение открыто, вы можете дополнять его сообщениями.</p>' : '';
-    const aiTrace = window.FlowOpsWow?.renderAITrace?.(ticket, { open: true }) || '';
+    const aiTrace = state.user?.role !== 'employee' ? (window.FlowOpsWow?.renderAITrace?.(ticket, { open: false }) || '') : '';
     result.classList.remove('empty');
-    result.innerHTML = `<div class="result-heading"><span class="ticket-reference">Обращение #${Number(ticket.id)}</span><span class="status ${statusClass(ticket.status)}">${escapeHTML(statusLabel(ticket.status))}</span></div><h2>${title}</h2><p class="result-description">${description}</p><div class="analysis-summary">${escapeHTML(ticket.extracted_summary || ticket.raw_text || 'Суть не выделена')}</div><dl class="routing-details"><div><dt>Ответственный отдел</dt><dd>${departmentTag(ticket.department)}</dd></div><div><dt>Приоритет</dt><dd>${priorityTag(ticket.priority)}</dd></div></dl>${aiTrace}${next}`;
+    const summaryText = formatSummaryText(ticket.extracted_summary) || formatSummaryText(originalRequestText(ticket.raw_text)) || 'Суть не выделена';
+    result.innerHTML = `<div class="result-heading"><span class="ticket-reference">Обращение #${Number(ticket.id)}</span><span class="status ${statusClass(ticket.status)}">${escapeHTML(statusLabel(ticket.status))}</span></div><h2>${title}</h2><p class="result-description">${description}</p><div class="analysis-summary">${escapeHTML(summaryText)}</div><dl class="routing-details"><div><dt>Ответственный отдел</dt><dd>${departmentTag(ticket.department)}</dd></div><div><dt>Приоритет</dt><dd>${priorityTag(ticket.priority)}</dd></div></dl>${aiTrace}${next}`;
     $$('[data-feedback]', result).forEach(button => on(button, 'click', () => handleFeedback(ticket, result, button)));
   }
 
@@ -1283,7 +1306,6 @@
         window.FlowOpsCopilot?.attach(card,ticket);
       } else if (state.user?.role === 'employee') {
         window.FlowOpsSupportUI?.open(ticket.id);
-        window.FlowOpsWow?.attachAITrace?.($('#ticket-detail-content'), ticket, { open: true });
         window.FlowOpsAnalytics?.attachTimeline($('#ticket-detail-content'),ticket);
       }
  window.FlowOpsTicketFields?.attach($('#ticket-detail-content'),ticket);
@@ -1313,8 +1335,32 @@
     leaveTicketContent();
   }
 
+  function formatSummaryText(value) {
+    const cleaned = String(value || '')
+      .replace(/\s*(?:Уточнения\s+(?:заявителя|пропущены)|Объект)\s*:[\s\S]*$/i, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!cleaned) return '';
+    return cleaned.charAt(0).toLocaleUpperCase('ru-RU') + cleaned.slice(1);
+  }
+
+  function cleanTitleText(value, maxLen = 110) {
+    const text = formatSummaryText(value);
+    if (!text) return '';
+    if (text.length <= maxLen) return text;
+    let cut = text.slice(0, maxLen);
+    const spaceIdx = cut.lastIndexOf(' ');
+    if (spaceIdx > 30) cut = cut.slice(0, spaceIdx);
+    return cut.replace(/[\s,;:\-—–]+$/u, '') + '…';
+  }
+
   function ticketRowTitle(ticket) {
-    return String(ticket.subject || ticket.extracted_summary || ticket.raw_text || 'Без темы').split(/\s*Уточнения (?:заявителя|пропущены)/i)[0].replace(/\s+/g,' ').trim() || 'Без темы';
+    return (
+      cleanTitleText(ticket.subject) ||
+      cleanTitleText(ticket.extracted_summary) ||
+      cleanTitleText(originalRequestText(ticket.raw_text)) ||
+      'Без темы'
+    );
   }
 
   function ticketRowSummary(ticket, indicator = false) {
@@ -1341,16 +1387,25 @@
       Number(ticket.pii_masked_count) > 0
         ? `<div class="pii-badge">ПДн обезличены перед отправкой в ИИ (скрыто: ${Number(ticket.pii_masked_count)} — ${escapeHTML((ticket.pii_masked_types || []).join(', '))})</div>`
         : '';
+    const cleanCardTitle = typeof ticketRowTitle === 'function'
+      ? ticketRowTitle(ticket)
+      : (ticket.subject || ticket.extracted_summary || ticket.raw_text || 'Без темы');
+    const aiSummary = typeof formatSummaryText === 'function'
+      ? formatSummaryText(ticket.extracted_summary)
+      : String(ticket.extracted_summary || '').trim();
+    const aiSummaryBox = aiSummary
+      ? `<aside class="ai-summary-box" aria-label="Суть обращения (ИИ)"><span class="ai-summary-label">Суть обращения (ИИ)</span><p class="ai-summary-text">${escapeHTML(aiSummary)}</p></aside>`
+      : '';
     return `<details class="ticket-row" data-ticket-id="${ticketId}" ${state.ticketRowsOpen?.has(`queue:${ticketId}`)?'open':''}><summary class="ticket-row-summary">${ticketRowSummary(ticket,true)}</summary><article class="ticket-card" data-id="${ticketId}" data-status="${escapeHTML(ticket.status)}" data-closure-reason="${escapeHTML(ticket.closure_reason || '')}"><div class="ticket-top"><span class="ticket-id">#${ticketId} · ${escapeHTML(new Date(ticket.created_at).toLocaleString('ru-RU'))}</span><span class="ticket-email">${escapeHTML(ticket.requester_email || (/^(tg:|max:)/.test(ticket.user_email || '') ? 'Почта не привязана' : ticket.user_email) || 'Email не указан')}</span></div><div class="ticket-assignment"><select data-field="department" aria-label="Отдел" ${isClosed ? 'disabled' : ''}>${departmentCodes
       .map(
         item => `<option value="${escapeHTML(item)}" ${item === ticket.department ? 'selected' : ''}>${escapeHTML(departments[item] || item)}</option>`
       )
       .join('')}</select><select data-field="priority" aria-label="Приоритет" ${isClosed ? 'disabled' : ''}>${priorityCodes
       .map(item => `<option value="${escapeHTML(item)}" ${item === ticket.priority ? 'selected' : ''}>${escapeHTML(priorities[item])}</option>`)
-      .join('')}</select></div>${piiBadge}<h3 class="ticket-summary">${escapeHTML(ticket.subject || ticket.extracted_summary || 'Без выделенной сути')}</h3><details class="original-request"><summary>Исходное обращение</summary><p class="ticket-raw">${escapeHTML(originalRequestText(ticket.raw_text))}</p></details>${intakeContextMarkup(ticket.raw_text)}<div class="ticket-meta">${departmentTag(ticket.department)}${priorityTag(ticket.priority)}${channelTag(ticket.channel)}<span class="status ${statusClass(ticket.status)}">${escapeHTML(statusLabel(ticket.status))}</span></div>${ticket.rag_answer ? `<div class="rag-mini"><b>Предложенный регламент</b><br>${regulationMarkup(ticket.rag_answer)}</div>` : ''}${ticket.operator_reply ? `<div class="operator-reply existing"><b>Отправленный ответ</b><p>${escapeHTML(ticket.operator_reply)}</p></div>` : ''}<div class="work-status"><span data-work-time="${ticketId}">Время пока не учитывается</span><button type="button" class="secondary-button" data-action="work-pause" hidden>Пауза</button></div><div class="operator-reply reply-composer"><label class="rag-check"><input type="checkbox" data-rag-toggle> Пополнить базу знаний этим решением</label><select data-rag-department aria-label="Категория регламента"><option value="General">Общее / Авто (без отдела)</option>${departmentCodes
+      .join('')}</select></div>${piiBadge}<h3 class="ticket-summary">${escapeHTML(cleanCardTitle)}</h3>${aiSummaryBox}<details class="original-request"><summary>Исходное обращение</summary><p class="ticket-raw">${escapeHTML(originalRequestText(ticket.raw_text))}</p></details>${intakeContextMarkup(ticket.raw_text)}<div class="ticket-meta">${departmentTag(ticket.department)}${priorityTag(ticket.priority)}${channelTag(ticket.channel)}<span class="status ${statusClass(ticket.status)}">${escapeHTML(statusLabel(ticket.status))}</span></div>${ticket.rag_answer ? `<div class="rag-mini"><b>Предложенный регламент</b><br>${regulationMarkup(ticket.rag_answer)}</div>` : ''}${ticket.operator_reply ? `<div class="operator-reply existing"><b>Отправленный ответ</b><p>${escapeHTML(ticket.operator_reply)}</p></div>` : ''}<div class="work-status"><span data-work-time="${ticketId}">Время пока не учитывается</span><button type="button" class="secondary-button" data-action="work-pause" hidden>Пауза</button></div><div class="operator-reply reply-composer"><label class="rag-check"><input type="checkbox" data-rag-toggle> Пополнить базу знаний этим решением</label><select data-rag-department aria-label="Категория регламента"><option value="General">Общее / Авто (без отдела)</option>${departmentCodes
       .filter(item => item !== 'General')
       .map(item => `<option value="${escapeHTML(item)}">${escapeHTML(departments[item] || item)}</option>`)
-      .join('')}</select><label class="reply-label">Ответ сотруднику<textarea data-reply aria-label="Ответ сотруднику" placeholder="Напишите решение или ответ для сотрудника..." rows="4"></textarea></label><input class="rag-title" data-rag-title placeholder="Название регламента (необязательно)" hidden><select class="rag-ttl" data-rag-ttl hidden><option value="0">Бессрочно</option><option value="15">Демо-таймер: 15 секунд</option><option value="1800">На 30 минут</option><option value="7200">На 2 часа</option></select><input class="rag-keywords" data-rag-keywords placeholder="Ключевые слова через запятую" hidden><button type="button" class="reply-button" data-action="reply">Отправить</button></div><div class="ticket-bottom"><div class="ticket-controls"><button type="button" class="close" data-action="close" popovertarget="close-ticket-${safeScope}-${ticketId}">Закрыть тикет</button><div id="close-ticket-${safeScope}-${ticketId}" class="close-ticket-choice" popover><h3>Причина закрытия</h3><label>Выберите причину<select data-close-reason><option value="">Выберите…</option>${Object.entries(closureReasonLabels).filter(([key])=>key!=='unspecified').map(([value,label])=>`<option value="${escapeHTML(value)}">${escapeHTML(label)}</option>`).join('')}</select></label><p class="field-help">Клик снаружи или Escape отменяет выбор.</p><button type="button" class="close" data-confirm-close>Закрыть тикет</button></div></div></div></article></details>`;
+      .join('')}</select><label class="reply-label">Ответ сотруднику<textarea data-reply aria-label="Ответ сотруднику" placeholder="Напишите решение или ответ для сотрудника..." rows="4"></textarea></label><input class="rag-title" data-rag-title placeholder="Название регламента (необязательно)" hidden><select class="rag-ttl" data-rag-ttl hidden><option value="0">Бессрочно</option><option value="15">Демо-таймер: 15 секунд</option><option value="1800">На 30 минут</option><option value="7200">На 2 часа</option></select><input class="rag-keywords" data-rag-keywords placeholder="Ключевые слова через запятую" hidden><button type="button" class="reply-button" data-action="reply">Отправить</button></div><div class="ticket-bottom"><div class="ticket-controls"><button type="button" class="close" data-action="close" popovertarget="close-ticket-${safeScope}-${ticketId}">Закрыть тикет</button><div id="close-ticket-${safeScope}-${ticketId}" class="close-ticket-choice confirm-modal" popover role="dialog" aria-modal="true"><div class="confirm-modal-header"><h3>Причина закрытия</h3><button type="button" class="confirm-modal-close" popovertarget="close-ticket-${safeScope}-${ticketId}" popovertargetaction="hide" aria-label="Закрыть">×</button></div><label>Выберите причину<select data-close-reason><option value="">Выберите…</option>${Object.entries(closureReasonLabels).filter(([key])=>key!=='unspecified').map(([value,label])=>`<option value="${escapeHTML(value)}">${escapeHTML(label)}</option>`).join('')}</select></label><p class="field-help">Клик снаружи или Escape отменяет выбор.</p><div class="confirm-modal-footer"><button type="button" class="secondary-button" popovertarget="close-ticket-${safeScope}-${ticketId}" popovertargetaction="hide">Отмена</button><button type="button" class="close" data-confirm-close>Закрыть тикет</button></div></div></div></div></article></details>`;
   }
 
   function bindTicketControls(card) {

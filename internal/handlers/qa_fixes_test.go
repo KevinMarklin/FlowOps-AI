@@ -905,4 +905,16 @@ func TestRound2IngestReplyTextSingleHashAndLocalizedDept(t *testing.T) {
 	if res.ReplyText != wantPrefix {
 		t.Fatalf("unexpected ingest reply_text: got %q want %q", res.ReplyText, wantPrefix)
 	}
+
+	// Clean business subject derived from summary without losing original raw_text.
+	derived := autoTicketSubjectFromAnalysis(
+		"Утеряна кампусная карта, нет доступа через турникет на Ленинградском проспекте. Требуется заблокировать старую карту и оформить новую.",
+		"привет я вчера походу пропуск посеял на ленинградке",
+	)
+	if strings.Contains(strings.ToLower(derived), "привет") || strings.Contains(derived, "…") {
+		t.Fatalf("expected first clean sentence without truncation or slang, got %q", derived)
+	}
+	if derived != "Утеряна кампусная карта, нет доступа через турникет на Ленинградском проспекте" {
+		t.Fatalf("unexpected derived subject: %q", derived)
+	}
 }
