@@ -2117,6 +2117,8 @@
         $$('.tab, .view').forEach(element => element.classList.remove('active'));
         tab.classList.add('active');
         if (tab.closest('#settings-nav')) {
+          const group = tab.closest('details[data-settings-group]');
+          if (group) group.open = true;
           $('#settings-nav').open = window.innerWidth > 900;
         } else if ($('#settings-nav')?.open) {
           $('#settings-nav').open = false;

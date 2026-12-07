@@ -61,3 +61,43 @@
   .view .page-heading { padding: 18px 16px; margin-bottom: 16px; }
   .auth-gate { background: linear-gradient(var(--directory) 0 9rem,var(--bg) 9rem); }
 }
+
+/* Nested directory: each settings family opens independently. */
+#settings-nav .settings-subnav { margin: 6px 0; padding: 4px; border: 0; background: var(--surface-soft); border-radius: 12px; }
+#settings-nav .settings-group { display: block; margin: 0; padding: 0; border: 0; }
+#settings-nav .settings-group[hidden] { display: none; }
+#settings-nav .settings-group-title { display: list-item; padding: 12px 10px; min-height: 44px; cursor: pointer; font-size: 14px; font-weight: 600; }
+#settings-nav .settings-links { display: grid; padding: 0 3px 6px 12px; border-inline-start: 2px solid var(--blue); margin-inline-start: 12px; }
+#settings-nav .settings-links .tab { min-height: 44px; line-height: 1.4; }
+@media(min-width:901px) { #settings-nav .settings-subnav { background: var(--directory-active); } }
+.analysis-view .page-heading { background: transparent; padding: 0 0 20px; border: 0; border-radius: 0; border-bottom: 2px solid var(--blue); margin-bottom: 20px; }
+.analysis-view .page-heading h1 { font-size: clamp(29px,3vw,42px); }
+.analysis-view .lede { max-width: 62ch; }
+.analysis-controls, #analytics .dashboard-settings { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 0 16px; margin-bottom: 8px; }
+.analysis-controls > summary, #analytics .dashboard-settings > summary { cursor: pointer; padding: 12px 0; min-height: 44px; color: var(--blue-dark); font-weight: 600; }
+.analysis-subtitle { margin: 24px 0 12px; font-size: 20px; }
+#dashboard-canvas { gap: 8px; align-items: stretch; }
+#dashboard-canvas .dashboard-widget { margin: 0; padding: clamp(14px,1.5vw,24px); border-radius: 8px; min-width: 0; }
+#dashboard-canvas .dashboard-widget h3 { font-size: 15px; line-height: 1.4; }
+#dashboard-canvas .dashboard-widget-accent { background: var(--directory); color: var(--directory-text); }
+#dashboard-canvas .dashboard-widget-accent :is(h3,.dashboard-kpi,.field-help,small,p) { color: inherit; }
+#dashboard-canvas .dashboard-kpi { font-variant-numeric: tabular-nums; letter-spacing: -.04em; font-size: clamp(26px,3vw,40px); }
+.analysis-view :is(#report-editor,#process-analytics-form,#optimization-filters) { padding: clamp(16px,2vw,28px); background: var(--surface-soft); border-radius: 12px; }
+#optimization-list article { border-inline-start: 4px solid var(--blue); }
+#digital-twin .twin-map { background-color: var(--surface-soft); border-radius: 8px; }
+#ai-analyst-form { max-width: 76ch; margin-inline: auto; }
+.analyst-examples { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }
+.analyst-examples button { min-height: 44px; border-radius: 18px; text-align: start; }
+@media(max-width:600px) { .analysis-view .page-heading { padding-bottom: 14px; } .analyst-examples button { flex: 1 1 100%; } }
+.reports-workbench, .twin-workbench { display: grid; gap: 18px; align-items: start; }
+.reports-workbench > *, .twin-workbench > * { min-width: 0; }
+.report-archive { border-top: 3px solid var(--blue); background: var(--card); padding: 18px; }
+.report-archive h2, #report-editor h2 { margin-top: 0; }
+.report-setup > p { color: var(--muted); font-size: 14px; }
+#optimization-list dl { background: var(--surface-soft); padding: 14px; border-radius: 8px; }
+#process-analytics-result h2 { padding-block-start: 16px; border-top: 1px solid var(--line); }
+@media(min-width:1200px) {
+  .reports-workbench { grid-template-columns: minmax(0,1fr) minmax(0,1.3fr); }
+  .twin-workbench { grid-template-columns: minmax(0,2fr) minmax(240px,1fr); }
+  .twin-workbench #twin-detail { position: sticky; top: 16px; }
+}
