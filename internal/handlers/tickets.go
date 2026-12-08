@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"flowops-ai/internal/analyzer"
 	"flowops-ai/internal/channels"
@@ -76,17 +78,29 @@ func (h *TicketsHandler) callStructuredPrechecked(ctx context.Context, system, s
 	return "", false, nil
 }
 
+func capitalizeFirstRune(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	r, size := utf8.DecodeRuneInString(s)
+	if r == utf8.RuneError && size <= 1 {
+		return s
+	}
+	return string(unicode.ToUpper(r)) + s[size:]
+}
+
 func autoTicketSubject(rawText string) string {
 	base := rawText
-	for _, sep := range []string{"\n\nУточнения заявителя:", "\n\nУточнения пропущены:", "\n\nОбъект:"} {
+	for _, sep := range []string{"\n\nУточнения заявителя:", "\n\nУточнения пропущены:", "\nУточнения пропущены:", "\n\nОбъект:"} {
 		if cut, _, found := strings.Cut(base, sep); found {
 			base = cut
 		}
 	}
 	masked := security.MaskPII(base).MaskedText
-	cleaned := strings.Join(strings.Fields(strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ").Replace(masked)), " ")
+	cleaned := capitalizeFirstRune(strings.Join(strings.Fields(strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ").Replace(masked)), " "))
 	runes := []rune(cleaned)
-	const maxRunes = 96
+	const maxRunes = 100
 	if len(runes) <= maxRunes {
 		return cleaned
 	}
@@ -96,6 +110,27 @@ func autoTicketSubject(rawText string) string {
 	}
 	cut = strings.TrimRight(cut, " ,;:-—–")
 	return cut + "…"
+}
+
+func autoTicketSubjectFromAnalysis(summary, rawText string) string {
+	cleanedSummary := autoTicketSubject(summary)
+	if cleanedSummary == "" {
+		return autoTicketSubject(rawText)
+	}
+	if !strings.HasSuffix(cleanedSummary, "…") {
+		return cleanedSummary
+	}
+	// If the 2-sentence summary was truncated, prefer its complete first sentence as a clean subject.
+	plain := strings.Join(strings.Fields(strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ").Replace(security.MaskPII(summary).MaskedText)), " ")
+	for _, sep := range []string{". ", "! ", "? "} {
+		if head, _, ok := strings.Cut(plain, sep); ok {
+			head = capitalizeFirstRune(strings.TrimSpace(head))
+			if n := utf8.RuneCountInString(head); n >= 18 && n <= 100 {
+				return head
+			}
+		}
+	}
+	return cleanedSummary
 }
 
 func parseTicketAsset(raw []byte) *models.TicketAsset {
@@ -318,7 +353,7 @@ func (h *TicketsHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	subject := autoTicketSubject(request.RawText)
+	subject := autoTicketSubjectFromAnalysis(analysis.ExtractedSummary, request.RawText)
 	const query = `WITH inserted AS (INSERT INTO tickets (requester_id,tenant_id,user_email, channel, subject, callback_url, raw_text, department, priority, extracted_summary, rag_answer, pii_masked_count, pii_masked_types, status,category,ticket_type,custom_priority,tags,custom_data,form_snapshot,form_id,asset_id,asset_snapshot,ai_trace)
 VALUES ($11,$1,$2, 'web', $23, NULL, $3, $4, $5, $6, $7, $8, $9, $10,$12,$13,$15,$16,$14,$17,$19,$20,$21,$22)
 RETURNING id, user_email, COALESCE(channel, 'web'), COALESCE(subject, ''), COALESCE(callback_url, ''), raw_text, department, priority, extracted_summary, rag_answer, operator_reply, pii_masked_count, pii_masked_types, status, created_at, delivery_status, COALESCE(asset_id, ''), asset_snapshot, ai_trace), fields_saved AS (INSERT INTO ticket_custom_fields(tenant_id,ticket_id,revision,values) SELECT $1,id,1,$14::jsonb FROM inserted)  , attachments_saved AS (INSERT INTO ticket_attachments(id,tenant_id,ticket_id,author_id,filename,mime,content) SELECT a->>'id',$1,i.id,$11,a->>'filename',a->>'mime',decode(a->>'content','base64') FROM inserted i CROSS JOIN jsonb_array_elements($18::jsonb) a) SELECT * FROM inserted`
@@ -458,7 +493,7 @@ func (h *TicketsHandler) IngestMessage(ctx context.Context, request models.Inges
 	}
 	subject := strings.TrimSpace(request.Subject)
 	if subject == "" {
-		subject = autoTicketSubject(rawText)
+		subject = autoTicketSubjectFromAnalysis(analysis.ExtractedSummary, rawText)
 	} else {
 		subject = strings.Join(strings.Fields(strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ").Replace(security.MaskPII(subject).MaskedText)), " ")
 	}

@@ -164,7 +164,15 @@ func (h *TicketsHandler) Analytics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cursor, _ := strconv.Atoi(r.URL.Query().Get("before_id"))
-	report, err := h.analyticsReport(ctx, cfg, f, p.Role == "admin", cursor)
+	options := analyticsTicketOptions{Limit: 50, Query: strings.TrimSpace(r.URL.Query().Get("ticket_q")), Status: r.URL.Query().Get("ticket_status")}
+	if raw := r.URL.Query().Get("ticket_limit"); raw != "" {
+		options.Limit, err = strconv.Atoi(raw)
+	}
+	if err != nil || options.Limit < 1 || options.Limit > 50 || len(options.Query) > 500 || (options.Status != "" && !hasValue(options.Status, "new", "in_progress", "closed")) {
+		writeError(w, 400, "Некорректный фильтр списка обращений")
+		return
+	}
+	report, err := h.analyticsReport(ctx, cfg, f, p.Role == "admin", cursor, options)
 	if err != nil {
 		writeError(w, 503, err.Error())
 		return
@@ -198,7 +206,13 @@ func (h *TicketsHandler) Analytics(w http.ResponseWriter, r *http.Request) {
 
 // analyticsReport is the shared read-only calculation used by dashboards and
 // AI Analyst. details=false prevents loading ticket text or identities.
-func (h *TicketsHandler) analyticsReport(ctx context.Context, cfg settings.PlatformConfig, f AnalyticsFilters, details bool, before int) (AnalyticsReport, error) {
+type analyticsTicketOptions struct {
+	Limit  int
+	Query  string
+	Status string
+}
+
+func (h *TicketsHandler) analyticsReport(ctx context.Context, cfg settings.PlatformConfig, f AnalyticsFilters, details bool, before int, ticketOptions ...analyticsTicketOptions) (AnalyticsReport, error) {
 	args := []any{security.TenantID(ctx), f.From, f.To, f.Department, f.Priority, f.Channel, f.Requester, f.Status, f.Processing, f.SLA}
 	tx, err := h.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
@@ -296,11 +310,15 @@ func (h *TicketsHandler) analyticsReport(ctx context.Context, cfg settings.Platf
 		}
 	}
 	if details {
+		options := analyticsTicketOptions{Limit: 50}
+		if len(ticketOptions) > 0 {
+			options = ticketOptions[0]
+		}
 		cursor := before
 		if cursor < 0 {
 			cursor = 0
 		}
-		rows, e := tx.Query(ctx, analyticsBaseSQL+`SELECT id,COALESCE(NULLIF(subject,''),extracted_summary,''),COALESCE(department,''),display_status,sla_result,created_at FROM filtered WHERE ($11::integer=0 OR id<$11) ORDER BY id DESC LIMIT 51`, append(args, cursor)...)
+		rows, e := tx.Query(ctx, analyticsBaseSQL+`SELECT id,COALESCE(NULLIF(subject,''),extracted_summary,''),COALESCE(department,''),display_status,sla_result,created_at FROM filtered WHERE ($11::integer=0 OR id<$11) AND ($12='' OR CASE WHEN $12 ~ '^#?[0-9]+$' THEN id::text=ltrim($12,'#') ELSE strpos(lower(concat_ws(' ', subject, extracted_summary, raw_text)),lower($12))>0 END) AND ($13='' OR display_status=$13) ORDER BY id DESC LIMIT $14`, append(args, cursor, options.Query, options.Status, options.Limit+1)...)
 		if e != nil {
 			return AnalyticsReport{}, fmt.Errorf("Не удалось загрузить детализацию")
 		}
@@ -317,9 +335,9 @@ func (h *TicketsHandler) analyticsReport(ctx context.Context, cfg settings.Platf
 		if err != nil || rowErr != nil {
 			return AnalyticsReport{}, fmt.Errorf("Не удалось прочитать детализацию")
 		}
-		if len(report.Tickets) > 50 {
-			report.Tickets = report.Tickets[:50]
-			report.NextCursor = report.Tickets[49].ID
+		if len(report.Tickets) > options.Limit {
+			report.Tickets = report.Tickets[:options.Limit]
+			report.NextCursor = report.Tickets[options.Limit-1].ID
 		}
 	}
 	rates, _ := json.Marshal(cfg.Economics.DepartmentRates)

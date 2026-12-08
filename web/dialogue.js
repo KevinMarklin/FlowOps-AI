@@ -7,6 +7,17 @@
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const key = () => `message-${crypto.randomUUID()}`;
 
+  function splitEmployeeMessage(raw, operator = true) {
+    const text = String(raw ?? '').replace(/\r\n/g, '\n');
+    const note = text.match(/\n*(Уточнения пропущены:\s*[^\n]*)\s*$/i);
+    const body = note ? text.slice(0, note.index).replace(/\n+$/, '') : text;
+    if (!operator) {
+      const heading = body.search(/(^|\n)[ \t]*Уточнения заявителя:/i);
+      return { text: heading < 0 ? body : body.slice(0, heading).trimEnd(), skippedNote: '' };
+    }
+    return { text: body, skippedNote: note ? note[1].trim() : '' };
+  }
+
   function replyRequest(id, body) {
     const previous = replyRequests.get(String(id));
     if (previous?.body === body) return previous;
@@ -19,7 +30,7 @@
     if (root) return root;
     root = document.createElement('section'); root.id = name; root.className = 'panel ticket-dialogue'; root.hidden = true;
     root.setAttribute('aria-label', operator ? 'Переписка с сотрудником' : 'Переписка обращения');
-    root.innerHTML = `<header class="dialogue-header"><div><h2 data-dialogue-title>Переписка</h2><p data-dialogue-status class="muted" role="status"></p></div><button type="button" class="secondary-button" data-dialogue-refresh>Обновить</button></header><button type="button" class="secondary-button" data-dialogue-older hidden>Более ранние сообщения</button><div class="dialogue-messages" data-dialogue-messages></div><p class="form-error" data-dialogue-error role="alert" hidden></p><form data-dialogue-form><label for="${name}-body">${operator?'Ответ сотруднику':'Ваше сообщение'}</label><textarea id="${name}-body" maxlength="6000" rows="3" required placeholder="Напишите сообщение…"></textarea><p class="field-help">Пока обращение открыто, переписка продолжается здесь. Не отправляйте пароли и коды доступа.</p><button type="submit" class="primary-button">Отправить сообщение</button></form><div class="dialogue-decisions" data-dialogue-decisions><button type="button" class="primary-button" data-dialogue-decision="true">Вопрос решён</button><button type="button" class="secondary-button" data-dialogue-decision="false">Не помогло</button></div>`;
+    root.innerHTML = `<header class="dialogue-header"><div><h2 data-dialogue-title>Переписка</h2><p data-dialogue-status class="muted" role="status"></p></div><button type="button" class="secondary-button" data-dialogue-refresh>Обновить</button></header><button type="button" class="secondary-button" data-dialogue-older hidden>Более ранние сообщения</button><div class="dialogue-messages" data-dialogue-messages></div><p class="form-error" data-dialogue-error role="alert" hidden></p><form data-dialogue-form><label for="${name}-body">${operator?'Ответ сотруднику':'Ваше сообщение'}</label><textarea id="${name}-body" maxlength="6000" rows="3" required placeholder="Напишите сообщение…"></textarea><p class="field-help">Пока обращение открыто, переписка продолжается здесь. Не отправляйте пароли и коды доступа.</p><button type="submit" class="primary-button">${operator?'Отправить сообщение':'Отправить'}</button></form><div class="dialogue-decisions" data-dialogue-decisions><button type="button" class="primary-button" data-dialogue-decision="true">Вопрос решён</button><button type="button" class="secondary-button" data-dialogue-decision="false">Не помогло</button></div>`;
     if (operator) document.querySelector('#operator #ticket-list').before(root);
     else document.getElementById('analysis-result').after(root);
     const view = {root,operator,id:0,loading:false,sending:false,messages:new Map(),drafts:new Map(),pending:new Map(),version:0,readCursor:-1};
@@ -62,7 +73,7 @@
       root.querySelectorAll('[data-dialogue-decision]').forEach(button=>button.disabled=false);
       root.querySelector('[data-dialogue-messages]').replaceChildren();
       root.querySelector('textarea').value=view.drafts.get(id)||'';
-      root.querySelector('[data-dialogue-title]').textContent=operator?`Тикет #${id}`:`Переписка #${id}`;
+      root.querySelector('[data-dialogue-title]').textContent=operator?`Тикет #${id}`:`Диалог со службой поддержки`;
       root.querySelector('[data-dialogue-form]').hidden=true;
       root.querySelector('[data-dialogue-decisions]').hidden=true;
       root.querySelector('[data-dialogue-older]').hidden=true;
@@ -116,16 +127,15 @@
       if(!row){
         row=document.createElement('article');row.dataset.messageId=message.id;row.className=`dialogue-message dialogue-${message.role}`;
         const role={employee:'Сотрудник',assistant:'Помощник · ответ по регламенту',operator:'Специалист',system:'Статус'}[message.role]||'Сообщение';
-        const visibleBody=message.role==='employee' ? (message.display_body || message.body) : message.body;
-        const body=message.role==='assistant'?api().regulation(visibleBody):escape(visibleBody);
-        row.innerHTML=`<header><strong>${role}</strong><time datetime="${escape(message.created_at)}">${escape(new Date(message.created_at).toLocaleString('ru-RU'))}</time></header><div class="dialogue-body">${body}</div>`;
+        const parts=message.role==='employee'?splitEmployeeMessage(message.body, view.operator):{text:message.body,skippedNote:''};
+        const body=message.role==='assistant'?api().regulation(parts.text):escape(parts.text);
+        row.innerHTML=`<header><strong>${role}</strong><time datetime="${escape(message.created_at)}">${escape(new Date(message.created_at).toLocaleString('ru-RU'))}</time></header><div class="dialogue-body">${body}</div>${parts.skippedNote?`<p class="dialogue-system-note" role="note">${escape(parts.skippedNote)}</p>`:''}`;
         if(!view.operator&&api().canRate()&&['assistant','operator'].includes(message.role)){
           const rating=document.createElement('details');rating.className='answer-rating';
           rating.innerHTML=`<summary>Оценить ответ${message.rating?` · ${message.rating}/5`:''}</summary><div role="group" aria-label="Оценка ответа от 1 до 5">${[1,2,3,4,5].map(score=>`<button type="button" class="secondary-button" data-rating-score="${score}" aria-pressed="${score===message.rating}" aria-label="Оценка ${score} из 5">${score}</button>`).join('')}</div><label>Комментарий к оценке (необязательно)<textarea rows="2" maxlength="1000">${escape(message.rating_comment||'')}</textarea></label><button type="button" class="secondary-button" data-rating-save data-rating-score="${message.rating||0}" ${message.rating?'':'disabled'}>Сохранить оценку и комментарий</button><p class="field-help" data-rating-status role="status"></p>`;
           row.append(rating);
         }
       }
-      if(message.role==='employee'&&message.display_body)row.querySelector('.dialogue-body').textContent=message.display_body;
       if(row!==cursor)list.insertBefore(row,cursor);else cursor=cursor.nextElementSibling;
       if(view.operator&&message.rating){let rating=row.querySelector('[data-employee-rating]');if(!rating){rating=document.createElement('p');rating.dataset.employeeRating='';rating.className='field-help';row.append(rating);}rating.textContent=`Оценка сотрудника: ${message.rating}/5${message.rating_comment?` · ${message.rating_comment}`:''}`;}
     }

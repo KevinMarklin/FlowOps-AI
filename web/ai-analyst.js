@@ -20,6 +20,14 @@
  }
  function init(){const form=$('#ai-analyst-form');if(!form)return;window.FlowOpsDashboards?.bindChartTooltips($('#ai-analyst-result'));$('#ai-analyst-reset').onclick=clear;
   form.addEventListener('input',()=>{epoch++;$('#ai-analyst-result').replaceChildren();$('#ai-analyst-status').textContent='';});
+  form.onclick = event => {
+    const example = event.target.closest('[data-analyst-example]');
+    if (!example || form.querySelector('[type="submit"]').disabled) return;
+    const field = form.elements.question;
+    field.value = example.textContent.trim();
+    field.dispatchEvent(new Event('input', {bubbles: true}));
+    field.focus();
+  };
   form.onsubmit=async e=>{e.preventDefault();if(form.querySelector('[type="submit"]').disabled)return;const identity=owner(),version=++epoch;busy(true);$('#ai-analyst-result').replaceChildren();$('#ai-analyst-status').textContent='ИИ готовит план и рассчитывает показатели…';try{const data=await api().request('/api/analytics/assistant',{method:'POST',body:JSON.stringify({question:form.elements.question.value})});if(identity!==owner()||version!==epoch)return;render(data);$('#ai-analyst-status').textContent=data.report?'Расчёт готов. Проверьте применённые фильтры и методики.':'Нужно уточнить вопрос.';}catch(error){if(identity===owner()&&version===epoch)$('#ai-analyst-status').textContent=error.message;}finally{if(identity===owner()&&version===epoch)busy(false);}};
  }
  window.FlowOpsAIAnalyst={clear};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();

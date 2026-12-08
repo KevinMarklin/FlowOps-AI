@@ -461,3 +461,17 @@ func loadTestDotEnv(t *testing.T) {
 		}
 	}
 }
+
+func TestSummarizeCleansGreetingsTailsAndCapitalizes(t *testing.T) {
+	got := summarize("привет, пж помогите не работает принтер в ауд. 302\nУточнения пропущены: специалисту может потребоваться дополнительная информация.")
+	if strings.Contains(strings.ToLower(got), "привет") || strings.Contains(strings.ToLower(got), "пж") || strings.Contains(got, "Уточнения пропущены") {
+		t.Fatalf("expected greetings and service tail stripped, got %q", got)
+	}
+	if !strings.HasPrefix(got, "Не работает принтер в ауд. 302") {
+		t.Fatalf("expected capitalized clean summary, got %q", got)
+	}
+	norm := normalizeExtractedSummary("утеряна кампусная карта на Ленинградском проспекте.\nУточнения пропущены: ...")
+	if norm != "Утеряна кампусная карта на Ленинградском проспекте." {
+		t.Fatalf("unexpected normalizeExtractedSummary result: %q", norm)
+	}
+}

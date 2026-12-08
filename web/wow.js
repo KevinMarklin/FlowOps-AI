@@ -165,7 +165,7 @@
   }
 
   function attachAITrace(container, ticket, options = {}) {
-    if (!container || !ticket?.ai_trace) return null;
+    if (!container || !ticket?.ai_trace || api()?.role?.() === 'employee') return null;
     container.querySelector('.ai-trace-card')?.remove();
     const html = renderAITrace(ticket, options);
     if (!html) return null;
@@ -745,7 +745,7 @@
     const nfInt = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
     const nfFte = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
 
-    if (volumeLabel) volumeLabel.textContent = `${nfInt.format(calc.volume)} обращ./мес`;
+    if (volumeLabel) volumeLabel.value = String(calc.volume);
     if (sourceEl) {
       sourceEl.textContent = calc.hasMeasuredDeflection
         ? `Deflection Rate: ${nf.format(calc.deflectionPct)}% · ${nf.format(calc.handlingMinutes)} мин (${calc.handlingSource})`
@@ -777,6 +777,15 @@
       if (slider) {
         pilotCalcBound = true;
         slider.addEventListener('input', renderPilotCalculator);
+        const volumeInput = $('#pilot-volume-value');
+        volumeInput?.addEventListener('input', () => {
+          if (!volumeInput.validity.valid) return;
+          slider.value = volumeInput.value;
+          renderPilotCalculator();
+        });
+        volumeInput?.addEventListener('change', () => {
+          if (!volumeInput.validity.valid) volumeInput.reportValidity();
+        });
       }
     }
     renderPilotCalculator();
