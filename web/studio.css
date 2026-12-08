@@ -981,7 +981,7 @@ html[data-theme=dark] #request-create > summary { color: var(--bg); }
 @media(max-width:600px) { .pilot-calc-control > label { flex-wrap: wrap; gap: 10px; } }
 
 #optimization-list { display: grid; gap: 6px; }
-#optimization-list .optimization-row { border: 1px solid var(--line); background: var(--card); border-radius: 8px; overflow: hidden; }
+#optimization-list .optimization-row { margin: 0; border: 1px solid var(--line); background: var(--card); border-radius: 8px; overflow: hidden; }
 .optimization-row-summary { display: grid; grid-template-columns: 90px minmax(0,2fr) minmax(0,1fr) auto 8px; align-items: center; gap: 16px; min-height: 76px; padding: 18px 22px; cursor: pointer; list-style: none; }
 .optimization-row-summary::-webkit-details-marker { display: none; }
 .optimization-row-summary::marker { content: ''; }
