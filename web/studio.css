@@ -847,3 +847,201 @@ html[data-theme=dark] .ai-summary-label {
 html[data-theme=dark] .dialogue-system-note {
   color: var(--directory-muted);
 }
+
+/* Pilot Scaling Calculator: clean input row & exact proportional tick marks */
+#pilot-roi-calculator .pilot-calc-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+#pilot-roi-calculator .pilot-calc-label {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.35;
+}
+#pilot-roi-calculator .pilot-calc-input-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+#pilot-roi-calculator .pilot-volume-input {
+  width: 96px;
+  height: 36px;
+  min-height: 36px;
+  margin: 0;
+  padding: 0 10px;
+  box-sizing: border-box;
+  text-align: right;
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--ink);
+  -moz-appearance: textfield;
+}
+#pilot-roi-calculator .pilot-volume-input::-webkit-inner-spin-button,
+#pilot-roi-calculator .pilot-volume-input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+#pilot-roi-calculator .pilot-volume-input:focus {
+  border-color: var(--blue);
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(8, 124, 136, 0.14);
+}
+html[data-theme=dark] #pilot-roi-calculator .pilot-volume-input:focus {
+  border-color: var(--directory-marker);
+  box-shadow: 0 0 0 3px rgba(117, 209, 205, 0.18);
+}
+#pilot-roi-calculator .pilot-calc-unit {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+}
+#pilot-roi-calculator .pilot-calc-info {
+  flex: none;
+}
+#pilot-roi-calculator #pilot-volume-slider {
+  display: block;
+  width: 100%;
+  margin: 0;
+  min-height: 28px;
+}
+#pilot-roi-calculator .pilot-calc-ticks {
+  position: relative;
+  display: block;
+  height: 24px;
+  margin-top: 6px;
+}
+#pilot-roi-calculator .pilot-tick-btn {
+  position: absolute;
+  top: 0;
+  padding: 2px 4px;
+  min-height: 22px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: color .15s, background-color .15s;
+}
+#pilot-roi-calculator .pilot-tick-btn:hover {
+  color: var(--ink);
+  background: var(--surface-soft);
+}
+#pilot-roi-calculator .pilot-tick-btn.is-active {
+  color: var(--blue-dark);
+  font-weight: 700;
+}
+html[data-theme=dark] #pilot-roi-calculator .pilot-tick-btn.is-active {
+  color: var(--directory-marker);
+}
+#pilot-roi-calculator .pilot-tick-start {
+  left: 0;
+  transform: none;
+  text-align: left;
+  padding-left: 0;
+}
+#pilot-roi-calculator .pilot-tick-fu {
+  left: calc(8px + (100% - 16px) * 0.230769);
+  transform: translateX(-50%);
+}
+#pilot-roi-calculator .pilot-tick-mid {
+  left: calc(8px + (100% - 16px) * 0.487179);
+  transform: translateX(-50%);
+}
+#pilot-roi-calculator .pilot-tick-end {
+  right: 0;
+  left: auto;
+  transform: none;
+  text-align: right;
+  padding-right: 0;
+}
+#pilot-roi-calculator .pilot-tick-short {
+  display: none;
+}
+@media(max-width:600px) {
+  #pilot-roi-calculator .pilot-calc-top {
+    gap: 8px 12px;
+  }
+  #pilot-roi-calculator .pilot-volume-input {
+    height: 38px;
+    min-height: 38px;
+    font-size: 16px;
+  }
+  #pilot-roi-calculator .pilot-tick-full {
+    display: none;
+  }
+  #pilot-roi-calculator .pilot-tick-short {
+    display: inline;
+  }
+  #pilot-roi-calculator .pilot-tick-mid {
+    display: none;
+  }
+  #pilot-roi-calculator .pilot-tick-btn {
+    font-size: 11px;
+  }
+}
+
+/* Consistent select padding, single chevron arrow, and #custom-intake layout */
+select:not([multiple]) {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  padding: 10px 40px 10px 12px !important;
+  min-height: 44px;
+  height: auto;
+  line-height: 1.45;
+  box-sizing: border-box;
+}
+select:not([multiple])::-ms-expand {
+  display: none;
+}
+#custom-intake {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  margin: 16px 0 20px;
+  padding: 16px 18px;
+}
+#custom-intake legend {
+  padding: 0 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+#custom-intake label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 14px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink);
+}
+#custom-intake label:last-child {
+  margin-bottom: 0;
+}
+#custom-intake label:has(> input[type=checkbox]) {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+#custom-intake :is(input:not([type=checkbox]):not([type=radio]), select) {
+  display: block;
+  width: 100%;
+  margin: 0;
+}

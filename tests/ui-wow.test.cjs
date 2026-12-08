@@ -221,6 +221,26 @@ test('Pilot Scaling Calculator computes dynamic projections from measured analyt
   api.updatePilotCalculator(report);
   assert.ok(get('#pilot-roi-results').innerHTML.includes('Автоматически решено / мес'));
   assert.ok(get('#pilot-roi-results').innerHTML.includes('Эквивалент FTE'));
+
+  // Two-way sync between numeric input, slider, and boundary clamping (500..20000)
+  const input = get('#pilot-volume-input');
+  const slider = get('#pilot-volume-slider');
+  assert.equal(input.value, '5000');
+
+  input.value = '10000';
+  input.listeners.input.forEach(fn => fn());
+  assert.equal(slider.value, '10000');
+  assert.match(get('#pilot-roi-results').innerHTML, /4[\s\u00a0]?000/);
+
+  input.value = '999999';
+  input.listeners.change.forEach(fn => fn());
+  assert.equal(slider.value, '20000');
+  assert.equal(input.value, '20000');
+
+  input.value = '10';
+  input.listeners.blur.forEach(fn => fn());
+  assert.equal(slider.value, '500');
+  assert.equal(input.value, '500');
 });
 
 test('1C Ticket Context card renders only when configured and found, and escapes fields', () => {
