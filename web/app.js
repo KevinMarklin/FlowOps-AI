@@ -119,6 +119,7 @@
     if (notifBadge) { notifBadge.hidden = true; notifBadge.textContent = ''; }
     clearPersonalCodes();
     if ($('#settings-nav')) $('#settings-nav').open = false;
+    if ($('#request-create')) $('#request-create').open = false;
     workState = { id: null, seconds: 0, running: false, busy: false, activity: 0 };
     state.pendingTicket = null;
     state.tickets = []; state.currentTicketId = null; state.replyDrafts.clear(); state.ticketRowsOpen.clear();
@@ -1127,6 +1128,7 @@
       if (problem.value === submittedProblem) { problem.value = ''; resetIntake(); }
       state.currentTicketId = ticket.id;
       state.historyBefore = 0;
+      if ($('#request-create')) $('#request-create').open = false;
       navigateTicket(ticket.id);
       toast(`Обращение #${ticket.id} принято`);
       try { await loadHistory(); } catch (_) { if (isCurrentSubmission()) toast('Обращение принято. Список обращений пока не обновился — обновите его позже.'); }
@@ -2172,6 +2174,7 @@
         leaveTicketRoute();
         const sectionPath = window.FlowOpsRoutes.path(tab.dataset.tab, tab.dataset.settingsPanel);
         const asset = new URLSearchParams(location.search).get('asset');
+        if (tab.dataset.tab === 'employee' && asset && $('#request-create')) $('#request-create').open = true;
         const path = sectionPath && sectionPath + (tab.dataset.tab === 'employee' && asset ? '?asset=' + encodeURIComponent(asset) : '');
         if (!restoringSectionRoute && path && location.pathname + location.search !== path) history.pushState({}, '', path);
         $$('.tab, .view').forEach(element => element.classList.remove('active'));
@@ -2234,6 +2237,7 @@
         const problem = $('#problem');
         if (problem) {
           resetIntake();
+          if ($('#request-create')) $('#request-create').open = true;
           problem.value = button.dataset.demo || '';
           problem.focus();
         }
@@ -2328,7 +2332,7 @@
       if (tabLink && unmodified) {
         const targetTab = tabLink.dataset.spaTab;
         const tabBtn = targetTab && $(`.tab[data-tab="${targetTab}"]`);
-        if (tabBtn && canTab(targetTab)) { event.preventDefault(); tabBtn.click(); return; }
+        if (tabBtn && canTab(targetTab)) { event.preventDefault(); tabBtn.click(); if (tabLink.id === 'topbar-new-request' && $('#request-create')) { $('#request-create').open = true; $('#problem')?.focus(); } return; }
       }
       const viewAnchor = event.target.closest('.view a[href]');
       if (viewAnchor && unmodified && !viewAnchor.hasAttribute('download') && viewAnchor.target !== '_blank') {

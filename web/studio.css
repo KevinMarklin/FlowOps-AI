@@ -944,3 +944,15 @@ body[data-role=employee] #ticket-detail [data-dialogue-form] textarea { min-heig
 #employee-dialogue [data-dialogue-form] { display: flex; flex-direction: column; }
 #employee-dialogue [data-dialogue-form] > button[type=submit] { order: 1; align-self: flex-end; margin-top: 8px; }
 #employee-dialogue [data-dialogue-form] > :is(.field-help,.ticket-attachments) { order: 2; }
+
+#request-create { margin: 20px 0 24px; }
+#request-create > summary {
+  display: inline-flex; align-items: center; min-height: 44px; padding: 10px 20px;
+  background: var(--blue-dark); color: var(--card); border-radius: 8px;
+  font-weight: 600; cursor: pointer; list-style: none;
+}
+#request-create > summary::marker { content: ''; }
+#request-create > summary::-webkit-details-marker { display: none; }
+#request-create[open] > summary { margin-bottom: 20px; }
+#request-create > .employee-grid { margin-top: 0; }
+html[data-theme=dark] #request-create > summary { color: var(--bg); }
