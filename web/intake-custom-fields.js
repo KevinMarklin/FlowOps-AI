@@ -19,7 +19,8 @@
  if(data.forms?.length){const label=document.createElement('label');label.innerHTML='Форма обращения<select data-intake-form><option value="">Основная форма</option>'+data.forms.map(f=>`<option value="${esc(f.id)}" ${f.id===selectedForm?'selected':''}>${esc(f.label)}</option>`).join('')+'</select>';root.prepend(label);label.querySelector('select').onchange=e=>{selectedForm=e.target.value;refresh();};}
  for(const [kind,label]of [['categories','Категория'],['types','Тип обращения'],['priorities','Приоритет'],['tags','Теги']]){if(data[kind]?.length)root.insertAdjacentHTML('afterbegin',`<label>${label}<select data-intake-meta="${kind}" ${kind==='tags'?'multiple':''}><option value="">Не выбрано</option>${data[kind].map(item=>`<option value="${esc(item.id)}">${esc(item.label)}</option>`).join('')}</select></label>`);}
  restoreValues(root,previous);renderedForm=selectedForm;
- document.querySelector('#ticket-form button[type=submit]').before(root);
+ const actions = document.querySelector('#ticket-form .ticket-submit-actions') || document.querySelector('#ticket-form button[type=submit]');
+ actions.before(root);
  root.addEventListener('input',visibility);visibility();
  }catch(e){if(token===epoch)api().notify?.(e.message)}finally{if(token===epoch)loading=false;}}
  function value(f){const row=[...document.querySelectorAll('[data-custom-intake]')].find(r=>r.dataset.customIntake===f.id);if(!row)return undefined;const el=row.querySelector('input,select');return f.type==='boolean'?el.checked:f.type==='multi'?[...el.selectedOptions].map(o=>o.value):f.type==='number'&&el.value!==''?Number(el.value):el.value;}

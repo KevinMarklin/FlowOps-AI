@@ -119,11 +119,12 @@
     if (notifBadge) { notifBadge.hidden = true; notifBadge.textContent = ''; }
     clearPersonalCodes();
     if ($('#settings-nav')) $('#settings-nav').open = false;
+    if ($('#request-create')) $('#request-create').open = false;
     workState = { id: null, seconds: 0, running: false, busy: false, activity: 0 };
     state.pendingTicket = null;
     state.tickets = []; state.currentTicketId = null; state.replyDrafts.clear(); state.ticketRowsOpen.clear();
     state.historyTickets = []; state.historyBefore = 0; state.operatorBefore = 0;
-    ['#history-search', '#queue-search'].forEach(selector => { if ($(selector)) $(selector).value = ''; });
+    ['#history-search', '#queue-search', '#history-status'].forEach(selector => { if ($(selector)) $(selector).value = ''; });
     ['#priority-filter', '#department-filter', '#status-filter'].forEach(selector => { if ($(selector)) $(selector).value = ''; });
     ['#ticket-error', '#ticket-progress'].forEach(selector => { if ($(selector)) $(selector).hidden = true; });
     $('#ticket-form')?.removeAttribute('aria-busy');
@@ -828,7 +829,7 @@
       .filter(Boolean)
       .filter(channel => channel.toLowerCase() !== 'web')
       .map(channel => labels[channel.toLowerCase()] || channel))];
-    element.hidden = list.length === 0;
+    element.hidden = true;
     element.innerHTML = list
       .map(
         label =>
@@ -908,9 +909,9 @@
     if (!hasSession() || !canTab('employee')) return;
     try {
       const email = $('#email');
-      const cursor = state.historyBefore, query = ($('#history-search')?.value || '').trim(), generation = sessionGeneration;
-      const tickets = await api(`/api/tickets?limit=20&before_id=${cursor}&q=${encodeURIComponent(query)}`);
-      if (cursor !== state.historyBefore || query !== ($('#history-search')?.value || '').trim() || generation !== sessionGeneration) return;
+      const cursor = state.historyBefore, query = ($('#history-search')?.value || '').trim(), status = $('#history-status')?.value || '', generation = sessionGeneration;
+      const tickets = await api(`/api/tickets?limit=20&before_id=${cursor}&q=${encodeURIComponent(query)}&queue_status=${encodeURIComponent(status)}`);
+      if (cursor !== state.historyBefore || query !== ($('#history-search')?.value || '').trim() || status !== ($('#history-status')?.value || '') || generation !== sessionGeneration) return;
       updateTicketPaging('history', tickets, 20, cursor);
       state.tickets = tickets;
       const value = email ? email.value.trim() : '';
@@ -1024,6 +1025,11 @@
   async function previewIntake(message) {
     if (message !== intakeMessage) { resetIntake(); intakeMessage = message; }
     collectIntake();
+    const hasUnanswered = $$('#intake-fields input').some(input => !input.value.trim());
+    if ($('#intake-panel')?.hidden === false && hasUnanswered) {
+      intakeDetails.skip = true;
+      return true;
+    }
     const epoch = intakeEpoch;
     const plan = await api('/api/v1/intake/preview', { method: 'POST', body: JSON.stringify({message, details: intakeDetails}) });
     if (epoch !== intakeEpoch) return false;
@@ -1098,7 +1104,7 @@
     const submissionUser = state.user?.id;
     const submissionRole = state.user?.role;
     const isCurrentSubmission = () => submissionSession === sessionGeneration && state.user?.id === submissionUser && state.user?.role === submissionRole;
-    const controls = [...(form.querySelectorAll?.('#intake-fields input, #intake-skip') || [])];
+    const controls = [...(form.querySelectorAll?.('#intake-fields input') || [])];
     controls.forEach(field => { field.disabled = true; });
     const progress = $('#ticket-progress');
     if (progress) { progress.textContent = 'Проверяем, хватает ли сведений для обращения…'; progress.hidden = false; }
@@ -1122,9 +1128,8 @@
       if (problem.value === submittedProblem) { problem.value = ''; resetIntake(); }
       state.currentTicketId = ticket.id;
       state.historyBefore = 0;
-      renderAnalysis(ticket);
-      $('#analysis-result')?.focus({ preventScroll: true });
-      $('#analysis-result')?.scrollIntoView({ behavior: 'auto', block: 'nearest' });
+      if ($('#request-create')) $('#request-create').open = false;
+      navigateTicket(ticket.id);
       toast(`Обращение #${ticket.id} принято`);
       try { await loadHistory(); } catch (_) { if (isCurrentSubmission()) toast('Обращение принято. Список обращений пока не обновился — обновите его позже.'); }
     } catch (error) {
@@ -1290,6 +1295,8 @@
       if (version !== ticketRouteVersion || generation !== sessionGeneration) return;
       $('#ticket-detail-status').textContent = '';
       $('#ticket-detail-title').textContent = `ID ${ticket.id}: ${ticketRowTitle(ticket)}`;
+      $('#ticket-detail-title').setAttribute('tabindex', '-1');
+      $('#ticket-detail-title').focus({preventScroll:true});
       document.title = `Тикет #${ticket.id}: ${ticketRowTitle(ticket)} — FlowOps AI`;
       if (canTab('operator')) {
         const template = document.createElement('template');
@@ -2167,6 +2174,7 @@
         leaveTicketRoute();
         const sectionPath = window.FlowOpsRoutes.path(tab.dataset.tab, tab.dataset.settingsPanel);
         const asset = new URLSearchParams(location.search).get('asset');
+        if (tab.dataset.tab === 'employee' && asset && $('#request-create')) $('#request-create').open = true;
         const path = sectionPath && sectionPath + (tab.dataset.tab === 'employee' && asset ? '?asset=' + encodeURIComponent(asset) : '');
         if (!restoringSectionRoute && path && location.pathname + location.search !== path) history.pushState({}, '', path);
         $$('.tab, .view').forEach(element => element.classList.remove('active'));
@@ -2229,6 +2237,7 @@
         const problem = $('#problem');
         if (problem) {
           resetIntake();
+          if ($('#request-create')) $('#request-create').open = true;
           problem.value = button.dataset.demo || '';
           problem.focus();
         }
@@ -2236,8 +2245,6 @@
     );
 
     on($('#problem'), 'input', resetIntake);
-    on($('#intake-cancel'), 'click', () => { resetIntake(); $('#problem')?.focus(); });
-    on($('#intake-skip'), 'click', () => { if ($('#ticket-form .primary-button')?.disabled) return; collectIntake(); intakeDetails.skip = true; $('#ticket-form')?.requestSubmit(); });
     on($('#ticket-form'), 'submit', submitTicket);
     on($('#email'), 'change', loadHistory);
     on($('#refresh-history'), 'click', () => { state.historyBefore = 0; loadHistory(); });
@@ -2251,6 +2258,7 @@
     on($('#status-filter'), 'change', () => {state.queueEpoch++;state.operatorBefore=0;loadOperator(true);});
     on($('#priority-filter'), 'change', renderTickets);
     on($('#queue-search'), 'input', () => {state.queueEpoch++;state.operatorBefore=0;clearTimeout(state.queueSearchTimer);state.queueSearchTimer=setTimeout(()=>loadOperator(true),250);});
+    on($('#history-status'), 'change', () => { state.historyBefore=0; clearTimeout(state.historySearchTimer); loadHistory(); });
     on($('#history-search'), 'input', () => {state.historyBefore=0;clearTimeout(state.historySearchTimer);state.historySearchTimer=setTimeout(loadHistory,250);});
     on($('#knowledge-form'), 'submit', submitKnowledge);
     on($('#refresh-knowledge'), 'click', loadKnowledge);
@@ -2325,7 +2333,7 @@
       if (tabLink && unmodified) {
         const targetTab = tabLink.dataset.spaTab;
         const tabBtn = targetTab && $(`.tab[data-tab="${targetTab}"]`);
-        if (tabBtn && canTab(targetTab)) { event.preventDefault(); tabBtn.click(); return; }
+        if (tabBtn && canTab(targetTab)) { event.preventDefault(); tabBtn.click(); if (tabLink.id === 'topbar-new-request' && $('#request-create')) { $('#request-create').open = true; $('#problem')?.focus(); } return; }
       }
       const viewAnchor = event.target.closest('.view a[href]');
       if (viewAnchor && unmodified && !viewAnchor.hasAttribute('download') && viewAnchor.target !== '_blank') {

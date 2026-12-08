@@ -63,7 +63,12 @@
   if(!latest||!current)return;
   previewController?.abort();previewController=new AbortController();
   const signal=previewController.signal,version=++renderEpoch,identity=owner(),widgets=structuredClone(current.config.widgets);
-  $('#dashboard-canvas').innerHTML=widgets.map(w=>{const spanW=Math.min(4,Math.max(1,Number(w.width)||1)),spanH=Math.min(4,Math.max(1,Number(w.height)||1));const isAccent=w.type==='kpi'&&w.metric==='deflection';return `<section class="panel dashboard-widget${isAccent?' dashboard-widget-accent':''}" draggable="true" data-preview-widget="${esc(w.id)}" data-widget-type="${esc(w.type)}" data-widget-width="${spanW}" style="--widget-width:${spanW};--widget-height:${spanH}"><h3>${esc(w.title||(w.type==='kpi'?A().names[w.metric]:dims[w.dimension]))}</h3><div data-widget-content>Расчёт…</div></section>`;}).join('');
+  const compactOverview = !current.id && [8,9].includes(widgets.length)
+    && widgets.every(w => Number(w.height) === 1)
+    && widgets.slice(0,6).every(w => w.type === 'kpi' && Number(w.width) === 1)
+    && widgets.slice(6,-1).every(w => w.type === 'bar' && Number(w.width) === 2)
+    && widgets.at(-1).type === 'line' && Number(widgets.at(-1).width) === 4;
+  $('#dashboard-canvas').innerHTML=widgets.map(w=>{const spanW=Math.min(4,Math.max(1,Number(w.width)||1)),spanH=Math.min(4,Math.max(1,Number(w.height)||1));const isAccent=w.type==='kpi'&&w.metric==='deflection';return `<section class="panel dashboard-widget${isAccent?' dashboard-widget-accent':''}" draggable="true" data-preview-widget="${esc(w.id)}" data-compact-overview="${compactOverview}" data-widget-type="${esc(w.type)}" data-widget-width="${spanW}" style="--widget-width:${spanW};--widget-height:${spanH}"><h3>${esc(w.title||(w.type==='kpi'?A().names[w.metric]:dims[w.dimension]))}</h3><div data-widget-content>Расчёт…</div></section>`;}).join('');
   const cache=new Map();let cursor=0;
   async function worker(){while(cursor<widgets.length&&!signal.aborted){const w=widgets[cursor++];try{
    let data=latest,comp=latestComparison;

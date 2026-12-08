@@ -28,6 +28,8 @@ func (h *TicketsHandler) ClearQueue(w http.ResponseWriter, r *http.Request) {
 
 // UI lifecycle is separate from routing and automated-answer states.
 const ticketDisplayStatusSQL = `CASE WHEN t.status IN ('closed','auto_resolved') THEN 'closed'
+ WHEN NULLIF(BTRIM(t.rag_answer),'') IS NOT NULL
+ OR EXISTS(SELECT 1 FROM ticket_messages m WHERE m.tenant_id=t.tenant_id AND m.ticket_id=t.id AND m.role='assistant' AND NULLIF(BTRIM(m.body),'') IS NOT NULL) THEN 'in_progress'
  WHEN t.workflow_status<>'' THEN CASE WHEN t.status='new' THEN 'new' ELSE 'in_progress' END
  WHEN NULLIF(BTRIM(t.operator_reply),'') IS NOT NULL
  OR EXISTS(SELECT 1 FROM ticket_messages m WHERE m.tenant_id=t.tenant_id AND m.ticket_id=t.id AND m.role='operator')

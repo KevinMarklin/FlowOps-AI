@@ -4,7 +4,7 @@
  let version=0, busy=false, saved=false, dirty=false;
  const request=(path,options)=>window.FlowOpsSupport.request('/api/v1/integrations/1c'+path,options);
  function clear(){version++;form.reset();result.textContent='';status.textContent='';$('#onec-resources').replaceChildren();$('#onec-secret-hint').textContent='Секрет не сохранён';saved=false;dirty=false;busy=false;controls(false);}
- function controls(value){form.inert=value;$('#onec-read').inert=value;form.querySelectorAll('button').forEach(b=>b.disabled=value);$('#onec-read button').disabled=value;}
+ function controls(value){form.inert=value;$('#onec-read').inert=value;form.querySelectorAll('button').forEach(b=>b.disabled=value);$('#onec-read button[type="submit"]').disabled=value;}
  function show(data){
   for(const name of ['mode','base_url','auth','username','health_path']) form.elements[name].value=data.config[name]||({mode:'odata',auth:'basic'}[name]||'');
   form.elements.secret.value='';form.elements.clear_secret.checked=false;

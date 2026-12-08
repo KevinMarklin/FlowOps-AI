@@ -265,3 +265,18 @@ test('1C Ticket Context card renders only when configured and found, and escapes
   assert.ok(html.includes('ТАБ-00412'));
   assert.ok(html.includes('Ленинградский пр-т, 49'));
 });
+
+test('pilot volume numeric input and slider stay synchronized for custom whole values', () => {
+ const {api,get}=wowHarness();
+ api.updatePilotCalculator({metrics:{deflection:{value:40}}});
+ const input=get('#pilot-volume-value'),slider=get('#pilot-volume-slider');
+ input.validity={valid:true};input.value='12345';
+ input.listeners.input[0]();
+ assert.equal(slider.value,'12345');
+ assert.equal(input.value,'12345');
+ assert.match(get('#pilot-roi-results').innerHTML,/4[\s\u00a0\u202f]?938/);
+ slider.value='6000';slider.listeners.input[0]();
+ assert.equal(input.value,'6000');
+ input.value='';input.validity.valid=false;input.listeners.input[0]();
+ assert.equal(slider.value,'6000');
+});

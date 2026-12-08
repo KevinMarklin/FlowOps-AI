@@ -59,8 +59,8 @@
     <a class="brand" href="/" aria-label="FlowOps AI — главная"><img class="brand-logo" src="/assets/flowops-mark.png" alt="" width="44" height="44"><div><strong>FlowOps AI</strong><span>Служба поддержки</span></div></a>
     <div class="topbar-right">
       <div id="demo-role-switcher" class="demo-role-switcher" role="group" aria-label="Быстрое переключение демо-роли" hidden></div>
-      <div id="channel-indicators" class="channel-indicators" aria-label="Подключённые каналы"></div>
-      <div class="api-status"><span id="api-dot" class="status-dot"></span><span id="api-status">Проверка API...</span></div>
+      <div id="channel-indicators" class="channel-indicators" aria-label="Подключённые каналы" hidden></div>
+      <div class="api-status" hidden><span id="api-dot" class="status-dot"></span><span id="api-status">Проверка API...</span></div>
       <button id="topbar-new-request" type="button" class="topbar-action-button" data-spa-tab="employee" hidden>+ Создать обращение</button>
       <button id="topbar-notifications" type="button" class="topbar-icon-button" data-spa-tab="notifications" aria-label="Уведомления SLA" title="Уведомления SLA" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg><span id="topbar-notifications-badge" class="topbar-badge" hidden></span></button>
       <button id="open-user-settings" type="button" class="user-menu-button" aria-label="Настройки пользователя" aria-haspopup="dialog" aria-controls="user-settings"><span class="user-menu-meta"><span id="user-name-label" class="workspace-label"></span><span id="role-label" class="role-label"></span></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
@@ -142,7 +142,7 @@
       <button type="button" data-demo="Не работает оборудование на рабочем месте."><b>Оборудование</b><span>Не работает оборудование на рабочем месте.</span></button>
       <button type="button" data-demo="Как запросить кадровую справку?"><b>Документы и справки</b><span>Как запросить кадровую справку?</span></button>
       </div></details>
-        <div id="employee-workspace-empty" class="workspace-empty employee-empty" hidden><h3>Здесь пока нет данных. Обращения и регламенты появятся после начала работы.</h3><button type="button" data-admin-only data-open-builder>Открыть Конструктор</button></div><div class="employee-grid">
+        <div id="employee-workspace-empty" class="workspace-empty employee-empty" hidden><h3>Здесь пока нет данных. Обращения и регламенты появятся после начала работы.</h3><button type="button" data-admin-only data-open-builder>Открыть Конструктор</button></div><details id="request-create" class="request-create"><summary>+ Создать обращение</summary><div class="employee-grid">
         <div class="panel request-panel">
            <div class="panel-title"><div><h2>Опишите вашу ситуацию</h2><p class="muted">Сохраним сообщение и ответы в одном обращении.</p></div></div>
           <form id="ticket-form">
@@ -154,19 +154,18 @@
             <section id="intake-panel" class="intake-panel" aria-labelledby="intake-title" hidden>
             <div class="intake-heading"><div><h3 id="intake-title">Подготовим заявку</h3><p>Эти ответы получит специалист вместе с вашим сообщением.</p></div><span class="intake-marker">Уточнение</span></div>
             <div id="intake-fields" class="intake-fields"></div>
-            <p class="field-help">Не указывайте пароли, коды доступа и документы. Если ответа нет, напишите «Не знаю».</p>
-            <button id="intake-skip" type="button" class="intake-skip">Передать без оставшихся уточнений</button>
-            <button id="intake-cancel" type="button" class="secondary-button">Вернуться к описанию</button>
+            <p class="field-help">Не указывайте пароли, коды доступа и документы. Если ответа нет, оставьте поле пустым и отправьте обращение.</p>
             </section>
             <p id="ticket-error" class="form-error" role="alert" hidden></p>
-            <button class="primary-button" type="submit"><span>Продолжить</span></button>
+            <div class="ticket-submit-actions"><button class="primary-button" type="submit"><span>Продолжить</span></button></div>
             <p id="ticket-progress" class="field-help" role="status" hidden>Анализируем проблему и проверяем базу регламентов…</p>
           </form>
         </div>
         <div class="result-column"><div id="analysis-result" class="panel result-panel empty" tabindex="-1" aria-label="Результат обращения"><div class="empty-state"><h2>Что будет после отправки</h2><ol class="request-steps"><li><strong>Подготовим обращение</strong><span>Для оборудования и доступа уточним недостающие сведения.</span></li><li><strong>Проверим регламенты</strong><span>Если есть готовая инструкция, покажем её здесь.</span></li><li><strong>Сохраним контекст</strong><span>Специалист увидит проблему и все ваши ответы. Решение инструкции подтвердите вы.</span></li></ol></div></div>
          </div>
        </div>
-           <div class="panel history-panel"><div class="panel-title"><div><h2>Мои обращения</h2></div><button type="button" aria-label="Обновить историю" id="refresh-history" class="icon-button" title="Обновить">↻</button></div><label class="search-field" for="history-search">Найти обращение<input id="history-search" type="search" placeholder="ID, слово или фраза" autocomplete="off"></label><div id="history-list" class="history-list"><p class="muted">Здесь появятся ваши обращения и ответы специалистов.</p></div><div class="ticket-paging"><p id="history-page-note" class="muted"></p><button id="history-newest" type="button" class="secondary-button" hidden>К последним</button><button id="history-older" type="button" class="secondary-button" hidden>Более ранние</button></div></div>
+       </details>
+           <div class="panel history-panel"><div class="panel-title"><div><h2>Мои обращения</h2></div><button type="button" aria-label="Обновить историю" id="refresh-history" class="icon-button" title="Обновить">↻</button></div><div class="history-filters"><label class="search-field" for="history-search">Найти обращение<input id="history-search" type="search" placeholder="ID, слово или фраза" autocomplete="off"></label><label for="history-status">Статус<select id="history-status"><option value="">Все статусы</option><option value="new">Новые</option><option value="in_progress">В работе</option><option value="closed">Закрытые</option></select></label></div><div id="history-list" class="history-list"><p class="muted">Здесь появятся ваши обращения и ответы специалистов.</p></div><div class="ticket-paging"><p id="history-page-note" class="muted"></p><button id="history-newest" type="button" class="secondary-button" hidden>К последним</button><button id="history-older" type="button" class="secondary-button" hidden>Более ранние</button></div></div>
       </section>
       <section id="incidents" class="view">
         <div class="page-heading"><div><h1>Массовые инциденты</h1><p class="lede">Объединяйте обращения об общем сбое и сообщайте сотрудникам о ходе восстановления.</p></div></div>
@@ -326,14 +325,15 @@
     <script src="/routes.js?v=shell-1"></script><script src="/wow.js?v=4"></script><script src="/app.js?v=shell-3"></script>
     <script src="/dialogue.js?v=incidents-2"></script>
 <script src="/platform.js?v=1"></script>
-<script src="/analytics.js?v=beta112-4"></script>
-<script src="/dashboards.js?v=analyst-1-hover-3"></script>
-<script src="/optimization.js?v=wow-2"></script>
+<script src="/analytics.js?v=operator-timeline-1"></script>
+<script src="/dashboards.js?v=compact-7"></script>
+<script src="/optimization.js?v=rows-1"></script>
 <script src="/knowledge-lifecycle.js?v=operations-3"></script>
-<script src="/copilot.js?v=2"></script><script src="/structure.js?v=wow-1"></script><script src="/ticket-fields.js?v=wow-2"></script><script src="/intake-custom-fields.js?v=1"></script><script src="/governance.js?v=wow-1"></script><script src="/sla-notifications.js?v=wow-2"></script>
+<script src="/copilot.js?v=2"></script><script src="/structure.js?v=wow-1"></script><script src="/ticket-fields.js?v=operator-fields-1"></script><script src="/intake-custom-fields.js?v=2"></script><script src="/governance.js?v=wow-1"></script><script src="/sla-notifications.js?v=wow-2"></script>
 <script src="/operations.js?v=builder-3"></script><script src="/workflow-builder.js?v=1"></script><script src="/one-c.js?v=1"></script>
 <script src="/ai-quality.js?v=1"></script>
-<script src="/evaluation.js?v=3"></script>
+<script src="/evaluation.js?v=3"></script><script src="/evaluation-help.js?v=1"></script>
+<script src="/function-help-data.js?v=1"></script><script src="/function-help.js?v=1"></script>
 <script src="/shadow.js?v=2"></script>
 <script src="/incidents.js?v=1"></script><script src="/ai-analyst.js?v=qa-2"></script><script src="/digital-twin.js?v=1"></script>
 </body>
