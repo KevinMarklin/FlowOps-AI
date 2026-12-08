@@ -1002,3 +1002,22 @@ html[data-theme=dark] #request-create > summary { color: var(--bg); }
   .optimization-row-count { grid-column: 2; grid-row: 1; }
   .optimization-row-summary::after { grid-column: 3; grid-row: 1 / 4; }
 }
+
+/* Function-level explanations stay within the evaluation form and report. */
+.evaluation-help { min-width: 0; }
+.evaluation-help-inline { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.evaluation-help-field { position: relative; }
+.evaluation-help-field > label { display: block; padding-top: 6px; }
+.evaluation-help-field > label.evaluation-check { display: flex; padding-right: 38px; }
+.evaluation-help-field > .info-trigger { position: absolute; top: 0; right: 0; }
+.evaluation-help-field label:not(.evaluation-check) { padding-right: 0; }
+.evaluation-help-field label:not(.evaluation-check)::first-line { line-height: 28px; }
+.evaluation-help .info-trigger { width: 28px; height: 28px; min-height: 28px; font-family: Georgia, serif; font-style: italic; }
+.evaluation-table th > .info-trigger { margin-left: 6px; }
+@media (pointer: coarse) {
+  .evaluation-help .info-trigger { min-width: 44px; min-height: 44px; }
+  .evaluation-help-field > label { padding-top: 14px; }
+  .evaluation-help-field > label.evaluation-check { padding-right: 50px; }
+}
+.evaluation-help-caption { display: block; padding-right: 38px; min-height: 28px; }
+@media (pointer: coarse) { .evaluation-help-caption { padding-right: 50px; min-height: 36px; } }
