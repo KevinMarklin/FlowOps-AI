@@ -1021,3 +1021,22 @@ html[data-theme=dark] #request-create > summary { color: var(--bg); }
 }
 .evaluation-help-caption { display: block; padding-right: 38px; min-height: 28px; }
 @media (pointer: coarse) { .evaluation-help-caption { padding-right: 50px; min-height: 36px; } }
+
+/* Help belongs to workspace controls, not the sidebar or page titles. */
+.function-help { min-width: 0; max-width: 100%; }
+.function-help[hidden] { display: none !important; }
+.function-help-inline { display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; }
+.function-help-inline > :first-child { min-width: 0; }
+.function-help-field { display: block; position: relative; }
+.function-help-field > label { display: block; }
+.function-help-caption { display: block; padding-right: 36px; min-height: 28px; }
+.function-help-field > .info-trigger { position: absolute; top: 0; right: 0; }
+.function-help-check > label { padding-right: 36px; min-height: 28px; }
+.function-help .info-trigger { flex: 0 0 28px; width: 28px; height: 28px; min-height: 28px; font-family: Georgia, serif; font-style: italic; }
+.function-help .info-popover { font-weight: 400; font-style: normal; text-align: left; white-space: normal; }
+.function-help-inline > button:not(.info-trigger) { flex-shrink: 1; }
+.function-help-field :is(input:not([type=checkbox]):not([type=radio]), select, textarea) { max-width: 100%; }
+@media (pointer: coarse) {
+  .function-help .info-trigger { flex-basis: 44px; min-width: 44px; min-height: 44px; }
+  .function-help-caption, .function-help-check > label { padding-right: 50px; min-height: 44px; }
+}

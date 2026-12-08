@@ -221,7 +221,7 @@
    if(closed)form.querySelectorAll('button').forEach(b=>{b.disabled=true;});
    form.addEventListener('submit',async event=>{
     event.preventDefault();
-    const button=form.querySelector('button');
+    const button=form.querySelector('button[type="submit"]');
     if(!button||button.disabled)return;
     button.disabled=true;
     const values={};
