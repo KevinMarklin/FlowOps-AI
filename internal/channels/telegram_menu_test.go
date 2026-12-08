@@ -13,6 +13,7 @@ import (
 
 	"flowops-ai/internal/models"
 	"flowops-ai/internal/security"
+	"flowops-ai/internal/settings"
 )
 
 type employeeServiceFake struct {
@@ -296,5 +297,121 @@ func TestTelegramReplyUsesRealClientAndRejectsAPIFailure(t *testing.T) {
 	success = false
 	if err := sendTelegramMessage(context.Background(), "fixture-token", 17, "Reply", 42); err == nil {
 		t.Fatal("Telegram ok=false treated as delivered")
+	}
+}
+
+func TestTelegramStartSendsUnifiedMainMenuAndPostLinkMenu(t *testing.T) {
+	loader := func(context.Context) (settings.BuilderConfig, error) {
+		cfg := settings.DefaultBuilderConfig()
+		cfg.StartTemplate = "Здравствуйте! Это служба поддержки: Финансовый университет. Опишите ваш вопрос без паролей и конфиденциальных данных."
+		return cfg, nil
+	}
+	service := &dialogueServiceFake{
+		employeeServiceFake: employeeServiceFake{
+			tickets: []models.Ticket{{ID: 42, Status: "new", RawText: "Не работает Wi-Fi"}},
+			ticket:  models.Ticket{ID: 42, Status: "new", Department: "IT", Priority: "medium", RawText: "Не работает Wi-Fi"},
+		},
+	}
+
+	var sent map[string]any
+	start := decodeTelegramUpdate(t, `{"message":{"message_id":1,"text":"/start","from":{"id":17},"chat":{"id":17,"type":"private"}}}`)
+	err := handleTelegramEmployee(context.Background(), start, service, loader, nil, func(_ context.Context, method string, value any) error {
+		if method == "sendMessage" {
+			sent = value.(map[string]any)
+		}
+		return nil
+	})
+	if err != nil || sent == nil {
+		t.Fatalf("expected /start menu to be sent, got err=%v", err)
+	}
+	text := sent["text"].(string)
+	for _, want := range []string{
+		"Финансовый университет",
+		"Поддержка сотрудников",
+		"Выберите действие ниже. Для отправки заявки нажмите «Новое обращение».",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in Telegram /start text: %q", want, text)
+		}
+	}
+	encodedMarkup, _ := json.Marshal(sent["reply_markup"])
+	var markup struct {
+		InlineKeyboard [][]struct {
+			Text string `json:"text"`
+			Data string `json:"callback_data"`
+		} `json:"inline_keyboard"`
+	}
+	if err := json.Unmarshal(encodedMarkup, &markup); err != nil {
+		t.Fatal(err)
+	}
+	expectedButtons := []struct{ text, data string }{
+		{"✍️ Новое обращение", "emp:new"},
+		{"📁 Мои обращения", "emp:list:0"},
+		{"🔍 Найти по номеру", "emp:find"},
+		{"ℹ️ Как работает поддержка", "emp:help"},
+		{"🔗 Подключить аккаунт сайта", "emp:account"},
+	}
+	if len(markup.InlineKeyboard) != len(expectedButtons) {
+		t.Fatalf("expected %d rows, got %+v", len(expectedButtons), markup.InlineKeyboard)
+	}
+	for i, exp := range expectedButtons {
+		if len(markup.InlineKeyboard[i]) != 1 || markup.InlineKeyboard[i][0].Text != exp.text || markup.InlineKeyboard[i][0].Data != exp.data {
+			t.Fatalf("row %d mismatch: got %+v, want %+v", i, markup.InlineKeyboard[i], exp)
+		}
+	}
+
+	// /start with one-time link code links account and keeps the 5-button main menu accessible.
+	code := "link_" + strings.Repeat("a", 43)
+	sent = nil
+	linkUpdate := decodeTelegramUpdate(t, fmt.Sprintf(`{"message":{"message_id":2,"text":"/start %s","from":{"id":17},"chat":{"id":17,"type":"private"}}}`, code))
+	if err := handleTelegramEmployee(context.Background(), linkUpdate, service, loader, nil, func(_ context.Context, method string, value any) error {
+		if method == "sendMessage" {
+			sent = value.(map[string]any)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if service.linkCalls != 1 || sent == nil {
+		t.Fatalf("expected /start link_ to link account and send post-link menu, linkCalls=%d", service.linkCalls)
+	}
+	encodedMarkup, _ = json.Marshal(sent["reply_markup"])
+	if err := json.Unmarshal(encodedMarkup, &markup); err != nil {
+		t.Fatal(err)
+	}
+	if len(markup.InlineKeyboard) != len(expectedButtons) {
+		t.Fatalf("expected main menu 5 buttons after link, got %+v", markup.InlineKeyboard)
+	}
+
+	// Verify all 5 callbacks and number lookup after emp:find.
+	drafts := newTelegramDrafts()
+	for _, data := range []string{"emp:new", "emp:list:0", "emp:help", "emp:account", "emp:find"} {
+		sent = nil
+		cb := decodeTelegramUpdate(t, fmt.Sprintf(`{"callback_query":{"id":"cb-%s","from":{"id":17},"message":{"message_id":10,"chat":{"id":17,"type":"private"}},"data":%q}}`, data, data))
+		if err := handleTelegramEmployee(context.Background(), cb, service, loader, nil, func(_ context.Context, method string, value any) error {
+			if method == "editMessageText" || method == "sendMessage" {
+				sent = value.(map[string]any)
+			}
+			return nil
+		}, drafts); err != nil {
+			t.Fatalf("callback %s failed: %v", data, err)
+		}
+		if sent == nil {
+			t.Fatalf("callback %s did not send/edit message", data)
+		}
+	}
+	// After emp:find, replying with "42" opens ticket #42.
+	sent = nil
+	numMsg := decodeTelegramUpdate(t, `{"message":{"message_id":11,"text":"42","from":{"id":17},"chat":{"id":17,"type":"private"}}}`)
+	if err := handleTelegramEmployee(context.Background(), numMsg, service, loader, nil, func(_ context.Context, method string, value any) error {
+		if method == "sendMessage" {
+			sent = value.(map[string]any)
+		}
+		return nil
+	}, drafts); err != nil {
+		t.Fatal(err)
+	}
+	if sent == nil || !strings.Contains(sent["text"].(string), "Обращение #42") {
+		t.Fatalf("expected ticket #42 after lookup reply, got %+v", sent)
 	}
 }

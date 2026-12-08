@@ -59,8 +59,8 @@ func employeeReplyScreen(ticketID int, text string) telegramScreen {
 func employeeMainMenu(ctx context.Context, loader settings.Loader) telegramScreen {
 	return telegramScreen{Text: shortTelegramText(StartReplyText(ctx, loader), 1500) + "\n\n**Поддержка сотрудников**\nВыберите действие ниже. Для отправки заявки нажмите «Новое обращение».", Buttons: [][]telegramButton{
 		{{"✍️ Новое обращение", "emp:new"}},
-		{{"📂 Мои обращения", "emp:list:0"}},
-		{{"🔎 Найти по номеру", "emp:find"}},
+		{{"📁 Мои обращения", "emp:list:0"}},
+		{{"🔍 Найти по номеру", "emp:find"}},
 		{{"ℹ️ Как работает поддержка", "emp:help"}},
 		{{"🔗 Подключить аккаунт сайта", "emp:account"}},
 	}}
@@ -70,26 +70,49 @@ func employeeAction(ctx context.Context, sender, action string, service Employee
 	plain := func(text string) telegramScreen {
 		return telegramScreen{Text: text, Buttons: [][]telegramButton{menuButton()}}
 	}
+	isMax := strings.HasPrefix(sender, "max:")
+	channelLabel := "Telegram"
+	if isMax {
+		channelLabel = "MAX"
+	}
 	switch action {
 	case "emp:menu":
 		return employeeMainMenu(ctx, loader)
 	case "emp:account":
-		return telegramScreen{Text: "Войдите на сайт → меню пользователя → Telegram → «Подключить». Нажмите «Открыть бота и подключить» или отправьте сюда /link КОД. Пароль от сайта присылать не нужно.", Buttons: [][]telegramButton{{{"Отключить этот Telegram", "emp:disconnect"}}, menuButton()}}
+		if isMax {
+			return telegramScreen{
+				Text: "Чтобы подключить аккаунт сайта:\n1. Откройте на сайте «Настройки пользователя → Подключённые аккаунты».\n2. Нажмите «Подключить» напротив MAX и получите одноразовый код.\n3. Отправьте команду /link КОД в этот чат.\n\nКод действует 10 минут. Почта и пароль от сайта не нужны.",
+				Buttons: [][]telegramButton{
+					{{"Отключить этот MAX", "emp:disconnect"}},
+					menuButton(),
+				},
+			}
+		}
+		return telegramScreen{
+			Text: "Чтобы подключить аккаунт сайта:\n1. Откройте на сайте «Настройки пользователя → Подключённые аккаунты».\n2. Нажмите «Подключить» напротив Telegram и получите одноразовый код.\n3. Нажмите «Открыть бота и подключить» или отправьте команду /link КОД в этот чат.\n\nКод действует 10 минут. Почта и пароль от сайта не нужны.",
+			Buttons: [][]telegramButton{
+				{{"Отключить этот Telegram", "emp:disconnect"}},
+				menuButton(),
+			},
+		}
 	case "emp:disconnect":
-		return telegramScreen{Text: "Отключить этот Telegram от аккаунта сайта? Старые обращения и ответы останутся на сайте. Чтобы подключить другой аккаунт, после отключения получите для него новый код.", Buttons: [][]telegramButton{{{"Отключить", "emp:disconnect:confirm"}}, {{"↩️ Отмена", "emp:account"}}}}
+		return telegramScreen{
+			Text:    fmt.Sprintf("Отключить этот %s от аккаунта сайта? Старые обращения и ответы останутся на сайте. Чтобы подключить другой аккаунт, после отключения получите для него новый код.", channelLabel),
+			Buttons: [][]telegramButton{{{"Отключить", "emp:disconnect:confirm"}}, {{"↩️ Отмена", "emp:account"}}},
+		}
 	case "emp:disconnect:confirm":
 		unlinker, ok := service.(BotAccountUnlinker)
 		if !ok {
-			return plain("Отключение временно недоступно. Отключите Telegram в настройках сайта.")
+			return plain(fmt.Sprintf("Отключение временно недоступно. Отключите %s в настройках сайта.", channelLabel))
 		}
 		if err := unlinker.UnlinkBot(ctx, sender); err != nil {
-			return plain("Не удалось отключить Telegram. Попробуйте ещё раз позже.")
+			return plain(fmt.Sprintf("Не удалось отключить %s. Попробуйте ещё раз позже.", channelLabel))
 		}
-		return plain("Telegram отключён. Теперь получите новый код в нужном аккаунте сайта и подключите его. Старые обращения сохранены на сайте.")
+		return plain(fmt.Sprintf("%s отключён. Теперь получите новый код в нужном аккаунте сайта и подключите его. Старые обращения сохранены на сайте.", channelLabel))
 	case "emp:new":
 		return telegramScreen{Text: "**Новое обращение**\n\nОпишите проблему одним сообщением: что случилось, какую ошибку видите и что уже пробовали.\n\nМы определим отдел и приоритет, найдём регламент или передадим вопрос специалисту.", Buttons: [][]telegramButton{{{"↩️ Отмена", "emp:menu"}}}}
 	case "emp:find":
-		return plain("Чтобы открыть своё обращение, отправьте команду с номером, например:\n/ticket 123\n\nПосле подключения аккаунта здесь доступны и ваши обращения с сайта.")
+		return plain("Отправьте номер обращения (например, 123) или команду /ticket 123, чтобы посмотреть статус.\n\nПосле подключения аккаунта здесь доступны и ваши обращения с сайта.")
 	case "emp:help":
 		return plain("Опишите проблему. Если есть подходящий регламент, покажем ответ. Пока обращение открыто, просто пишите следующие сообщения в этот чат. «Вопрос решён» закрывает обращение, «Не помогло» оставляет его открытым. Оценка 1–5 относится к конкретному ответу. История доступна в «Мои обращения». Для отдельной проблемы выберите «Новое обращение».")
 	}
@@ -272,7 +295,7 @@ func employeeTicketScreen(ticket models.Ticket, page int) telegramScreen {
 	if len(ticket.Messages) > 0 {
 		screen.Buttons = append(screen.Buttons, []telegramButton{{"Выбрать ответ для оценки", fmt.Sprintf("emp:ratings:%d", ticket.ID)}})
 	}
-	screen.Buttons = append(screen.Buttons, []telegramButton{{"↻ Обновить статус", fmt.Sprintf("emp:ticket:%d:%d", ticket.ID, page)}}, []telegramButton{{"📂 Мои обращения", "emp:list:0"}}, menuButton())
+	screen.Buttons = append(screen.Buttons, []telegramButton{{"↻ Обновить статус", fmt.Sprintf("emp:ticket:%d:%d", ticket.ID, page)}}, []telegramButton{{"📁 Мои обращения", "emp:list:0"}}, menuButton())
 	return screen
 }
 

@@ -28,6 +28,7 @@ type maxUpdate struct {
 	} `json:"callback"`
 	UpdateType string `json:"update_type"`
 	Marker     int64  `json:"marker"`
+	Payload    string `json:"payload"`
 	User       struct {
 		UserID int64 `json:"user_id"`
 	} `json:"user"`
@@ -91,17 +92,26 @@ func sendMaxMessage(ctx context.Context, cfg Config, targetType, targetID, text 
 }
 
 func sendMaxScreen(ctx context.Context, cfg Config, userID int64, screen telegramScreen) error {
+	return sendMaxScreenToTarget(ctx, cfg, "user_id", strconv.FormatInt(userID, 10), screen)
+}
+
+func sendMaxScreenToTarget(ctx context.Context, cfg Config, targetType, targetID string, screen telegramScreen) error {
 	buttons := [][]map[string]string{}
 	for _, row := range screen.Buttons {
 		converted := []map[string]string{}
 		for _, b := range row {
 			converted = append(converted, map[string]string{"type": "callback", "text": b.Text, "payload": b.Data})
 		}
-		buttons = append(buttons, converted)
+		if len(converted) > 0 {
+			buttons = append(buttons, converted)
+		}
 	}
 	text := telegramTextPages(screen.Text, 3500)[0]
-	body := map[string]any{"text": FormatMAXMarkdown(text), "attachments": []any{map[string]any{"type": "inline_keyboard", "payload": map[string]any{"buttons": buttons}}}}
-	resp, err := maxRequest(ctx, cfg, http.MethodPost, "/messages", url.Values{"user_id": {strconv.FormatInt(userID, 10)}}, body)
+	body := map[string]any{"text": FormatMAXMarkdown(text)}
+	if len(buttons) > 0 {
+		body["attachments"] = []any{map[string]any{"type": "inline_keyboard", "payload": map[string]any{"buttons": buttons}}}
+	}
+	resp, err := maxRequest(ctx, cfg, http.MethodPost, "/messages", url.Values{targetType: {targetID}}, body)
 	if err != nil {
 		return err
 	}
@@ -226,6 +236,7 @@ func runMax(ctx context.Context, cfg Config, ingest IngestFunc, logger interface
 		}
 	}
 	receipts := newMessageReceipts()
+	lookups := make(map[int64]time.Time)
 	var marker int64
 	for ctx.Err() == nil {
 		drafts.purgeExpired()
@@ -263,9 +274,12 @@ func runMax(ctx context.Context, cfg Config, ingest IngestFunc, logger interface
 							}
 							if update.Callback != nil {
 								drafts.close(update.Callback.User.UserID)
+								delete(lookups, update.Callback.User.UserID)
 							}
 							if err := handleMaxCallback(ctx, cfg, update, service); err != nil {
 								logger.Error("MAX callback failed", "error", "operation failed")
+							} else if update.Callback != nil && update.Callback.Payload == "emp:find" && update.Callback.User.UserID > 0 {
+								lookups[update.Callback.User.UserID] = time.Now().Add(10 * time.Minute)
 							}
 							continue
 						}
@@ -275,6 +289,7 @@ func runMax(ctx context.Context, cfg Config, ingest IngestFunc, logger interface
 								userID = update.Message.Sender.UserID
 							}
 							drafts.close(userID)
+							delete(lookups, userID)
 							chatID := update.ChatID
 							if chatID == 0 {
 								chatID = update.Message.Recipient.ChatID
@@ -284,8 +299,25 @@ func runMax(ctx context.Context, cfg Config, ingest IngestFunc, logger interface
 								target, targetID = "chat_id", chatID
 							}
 							if targetID != 0 {
-								builderConfig := cfg.builderConfig(ctx)
-								if sendErr := sendMaxMessage(ctx, cfg, target, strconv.FormatInt(targetID, 10), builderConfig.StartTemplate); sendErr != nil {
+								var service EmployeeTickets
+								if len(services) > 0 {
+									service = services[0]
+								}
+								payload := strings.TrimSpace(update.Payload)
+								screen := employeeMainMenu(ctx, cfg.BuilderConfig)
+								if userID != 0 && strings.HasPrefix(payload, "link_") {
+									if reply, linked, handled := botLinkCommandResult(ctx, fmt.Sprintf("max:%d", userID), "/link "+payload, service); handled {
+										if linked {
+											screen = telegramScreen{
+												Text:    reply + "\n\n**Поддержка сотрудников**\nВыберите действие ниже. Для отправки заявки нажмите «Новое обращение».",
+												Buttons: screen.Buttons,
+											}
+										} else {
+											screen = telegramScreen{Text: reply, Buttons: [][]telegramButton{menuButton()}}
+										}
+									}
+								}
+								if sendErr := sendMaxScreenToTarget(ctx, cfg, target, strconv.FormatInt(targetID, 10), screen); sendErr != nil {
 									logger.Error("MAX welcome failed", "error", "operation failed")
 								}
 							}
@@ -296,27 +328,6 @@ func runMax(ctx context.Context, cfg Config, ingest IngestFunc, logger interface
 						}
 						text := strings.TrimSpace(update.Message.Body.Text)
 						if text == "" {
-							continue
-						}
-						if text == "/start" || strings.HasPrefix(text, "/start@") || strings.HasPrefix(text, "/start ") {
-							userID := update.Message.Sender.UserID
-							if maxHasPrivateUser(update) {
-								drafts.close(userID)
-							}
-							chatID := update.Message.Recipient.ChatID
-							if chatID == 0 {
-								chatID = update.ChatID
-							}
-							target, targetID := "user_id", userID
-							if targetID == 0 {
-								target, targetID = "chat_id", chatID
-							}
-							if targetID != 0 {
-								builderConfig := cfg.builderConfig(ctx)
-								if sendErr := sendMaxMessage(ctx, cfg, target, strconv.FormatInt(targetID, 10), builderConfig.StartTemplate); sendErr != nil {
-									logger.Error("MAX welcome failed", "error", "operation failed")
-								}
-							}
 							continue
 						}
 						userID := update.Message.Sender.UserID
@@ -348,17 +359,36 @@ func runMax(ctx context.Context, cfg Config, ingest IngestFunc, logger interface
 						if len(services) > 0 {
 							service = services[0]
 						}
-						if reply, handled := botLinkCommand(ctx, sender, text, service); handled {
+						if reply, linked, handled := botLinkCommandResult(ctx, sender, text, service); handled {
 							if privateUser {
 								drafts.close(userID)
+								delete(lookups, userID)
 							}
-							if err := sendMaxMessage(ctx, cfg, targetType, strconv.FormatInt(targetID, 10), reply); err != nil {
+							screen := telegramScreen{Text: reply, Buttons: [][]telegramButton{menuButton()}}
+							if linked {
+								screen = telegramScreen{
+									Text:    reply + "\n\n**Поддержка сотрудников**\nВыберите действие ниже. Для отправки заявки нажмите «Новое обращение».",
+									Buttons: employeeMainMenu(ctx, cfg.BuilderConfig).Buttons,
+								}
+							}
+							if err := sendMaxScreenToTarget(ctx, cfg, targetType, strconv.FormatInt(targetID, 10), screen); err != nil {
 								logger.Error("MAX account link response failed", "error", "operation failed")
+							}
+							continue
+						}
+						if text == "/start" || strings.HasPrefix(text, "/start@") || strings.HasPrefix(text, "/start ") {
+							if privateUser {
+								drafts.close(userID)
+								delete(lookups, userID)
+							}
+							if sendErr := sendMaxScreenToTarget(ctx, cfg, targetType, strconv.FormatInt(targetID, 10), employeeMainMenu(ctx, cfg.BuilderConfig)); sendErr != nil {
+								logger.Error("MAX welcome failed", "error", "operation failed")
 							}
 							continue
 						}
 						if privateUser {
 							if text == "/new" {
+								delete(lookups, userID)
 								if dialogue, ok := service.(EmployeeDialogue); ok {
 									_ = dialogue.BotActivate(ctx, sender, 0)
 								}
@@ -366,13 +396,33 @@ func runMax(ctx context.Context, cfg Config, ingest IngestFunc, logger interface
 								_ = sendMaxScreen(ctx, cfg, userID, employeeAction(ctx, sender, "emp:new", service, cfg.BuilderConfig))
 								continue
 							}
-							if text == "/menu" || strings.HasPrefix(text, "/ticket ") {
-								action := "emp:menu"
-								if strings.HasPrefix(text, "/ticket ") {
-									action = "emp:ticket:" + strings.TrimSpace(strings.TrimPrefix(text, "/ticket "))
+							if text == "/menu" || text == "/help" || text == "/ticket" || strings.HasPrefix(text, "/ticket ") {
+								delete(lookups, userID)
+								switch {
+								case text == "/menu":
+									_ = sendMaxScreen(ctx, cfg, userID, employeeMainMenu(ctx, cfg.BuilderConfig))
+								case text == "/help":
+									_ = sendMaxScreen(ctx, cfg, userID, employeeAction(ctx, sender, "emp:help", service, cfg.BuilderConfig))
+								default:
+									rawID := strings.TrimPrefix(strings.TrimSpace(strings.TrimPrefix(text, "/ticket")), "#")
+									if id, err := strconv.Atoi(rawID); err == nil && id > 0 {
+										_ = sendMaxScreen(ctx, cfg, userID, employeeAction(ctx, sender, fmt.Sprintf("emp:ticket:%d", id), service, cfg.BuilderConfig))
+									} else {
+										if err := sendMaxScreen(ctx, cfg, userID, employeeAction(ctx, sender, "emp:find", service, cfg.BuilderConfig)); err == nil {
+											lookups[userID] = time.Now().Add(10 * time.Minute)
+										}
+									}
 								}
-								_ = sendMaxScreen(ctx, cfg, userID, employeeAction(ctx, sender, action, service, cfg.BuilderConfig))
 								continue
+							}
+							if until, ok := lookups[userID]; ok {
+								delete(lookups, userID)
+								if time.Now().Before(until) {
+									if id, err := strconv.Atoi(strings.TrimPrefix(text, "#")); err == nil && id > 0 {
+										_ = sendMaxScreen(ctx, cfg, userID, employeeAction(ctx, sender, fmt.Sprintf("emp:ticket:%d", id), service, cfg.BuilderConfig))
+										continue
+									}
+								}
 							}
 							if drafts.expired(userID) {
 								drafts.close(userID)

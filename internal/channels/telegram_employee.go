@@ -90,12 +90,16 @@ func handleTelegramEmployee(ctx context.Context, update telegramUpdate, service 
 			err := command(ctx, "editMessageText", body)
 			if err == nil && action == "emp:new" {
 				drafts.open(chatID)
+			} else if err == nil && action == "emp:find" {
+				drafts.openLookup(chatID)
 			}
 			return err
 		}
 		err := command(ctx, "sendMessage", body)
 		if err == nil && action == "emp:new" {
 			drafts.open(chatID)
+		} else if err == nil && action == "emp:find" {
+			drafts.openLookup(chatID)
 		}
 		return err
 	}
@@ -106,9 +110,16 @@ func handleTelegramEmployee(ctx context.Context, update telegramUpdate, service 
 	if text == "" {
 		return nil
 	}
-	if reply, handled := botLinkCommand(ctx, fmt.Sprintf("tg:%d", chatID), text, service); handled {
+	if reply, linked, handled := botLinkCommandResult(ctx, fmt.Sprintf("tg:%d", chatID), text, service); handled {
 		drafts.close(chatID)
-		err := command(ctx, "sendMessage", telegramScreenBody(chatID, telegramScreen{Text: reply, Buttons: [][]telegramButton{menuButton()}}))
+		screen := telegramScreen{Text: reply, Buttons: [][]telegramButton{menuButton()}}
+		if linked {
+			screen = telegramScreen{
+				Text:    reply + "\n\n**Поддержка сотрудников**\nВыберите действие ниже. Для отправки заявки нажмите «Новое обращение».",
+				Buttons: employeeMainMenu(ctx, loader).Buttons,
+			}
+		}
+		err := command(ctx, "sendMessage", telegramScreenBody(chatID, screen))
 		if err == nil && update.Message.MessageID > 0 {
 			_ = command(ctx, "deleteMessage", map[string]any{"chat_id": chatID, "message_id": update.Message.MessageID})
 		}
@@ -144,8 +155,19 @@ func handleTelegramEmployee(ctx context.Context, update telegramUpdate, service 
 		err := command(ctx, "sendMessage", telegramScreenBody(chatID, screen))
 		if err == nil && name == "/new" {
 			drafts.open(chatID)
+		} else if err == nil && (name == "/ticket" && len(fields) != 2) {
+			drafts.openLookup(chatID)
 		}
 		return err
+	}
+	if drafts.waitingLookup(chatID) {
+		if id, err := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(text), "#")); err == nil && id > 0 {
+			drafts.close(chatID)
+			screen := employeeAction(ctx, fmt.Sprintf("tg:%d", chatID), fmt.Sprintf("emp:ticket:%d", id), service, loader)
+			screen.KeepHistory = true
+			return command(ctx, "sendMessage", telegramScreenBody(chatID, screen))
+		}
+		drafts.close(chatID)
 	}
 	if !drafts.waiting(chatID) {
 		if dialogue, ok := service.(EmployeeDialogue); ok {
