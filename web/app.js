@@ -1749,22 +1749,47 @@
             : name === 'max'
               ? configured.max_token
               : configured.mail_user && configured.mail_imap_host && configured.mail_smtp_host;
+        card.dataset.configured = active ? 'true' : 'false';
         const owner = metadata.bot_username
           ? `@${metadata.bot_username}`
           : metadata.email_user || metadata.bot_name || '';
         const ownerElement = $(`[data-channel-owner="${name}"]`, card);
         if (ownerElement) ownerElement.textContent = owner ? `Подключено: ${owner}` : '';
+        if (name === 'email') {
+          const savedHosts =
+            metadata.mail_imap_host && metadata.mail_smtp_host
+              ? `${metadata.mail_imap_host} / ${metadata.mail_smtp_host}`
+              : '';
+          const savedUser = metadata.email_user || '';
+          card.dataset.savedHosts = savedHosts;
+          card.dataset.savedUser = savedUser;
+          const hostsInput = $('#builder-mail-hosts');
+          const userInput = $('#builder-mail-user');
+          const passwordInput = $('#builder-mail-password');
+          if (!builderDirty.channels) {
+            if (hostsInput && savedHosts && !hostsInput.value) hostsInput.value = savedHosts;
+            if (userInput && savedUser && !userInput.value) userInput.value = savedUser;
+          }
+          if (passwordInput) {
+            passwordInput.placeholder = active
+              ? 'Пароль сохранён — оставьте пустым, чтобы не менять'
+              : 'Пароль приложения';
+          }
+        }
         const status = $('.channel-status', card);
         if (status) {
-          status.textContent =
-            metadata.status === 'warning'
-              ? `Предупреждение: ${metadata.last_error}`
-              : active
-                ? metadata.status === 'error' && metadata.last_error
-                  ? `Ошибка: ${metadata.last_error}`
-                  : 'Подключён'
-                : 'Не настроен';
-          status.classList.toggle('configured', !!active);
+          const isWarning = metadata.status === 'warning' && !!metadata.last_error;
+          const isError = metadata.status === 'error' && !!metadata.last_error;
+          status.textContent = isWarning
+            ? `Предупреждение: ${metadata.last_error}`
+            : active
+              ? isError
+                ? `Ошибка: ${metadata.last_error}`
+                : 'Подключён'
+              : 'Не настроен';
+          status.classList.toggle('configured', !!active && !isWarning && !isError);
+          status.classList.toggle('warning', isWarning);
+          status.classList.toggle('error', isError);
         }
         const disable = $('[data-disable-channel]', card);
         if (disable) disable.hidden = !active;
@@ -1807,7 +1832,8 @@
     if (name === 'max') {
       return { max_token: $('#builder-max-token')?.value.trim() || '' };
     }
-    const [imap, smtp] = ($('#builder-mail-hosts')?.value || '').split('/').map(value => value.trim());
+    const rawHosts = $('#builder-mail-hosts')?.value || '';
+    const [imap, smtp] = rawHosts.split('/').map(value => value.trim());
     return {
       mail_imap_host: imap || '',
       mail_smtp_host: smtp || '',
@@ -1816,16 +1842,49 @@
     };
   }
 
+  function setChannelCardStatus(card, state, text) {
+    const status = card ? $('.channel-status', card) : null;
+    if (!status) return;
+    status.textContent = text;
+    status.classList.toggle('configured', state === 'ok');
+    status.classList.toggle('warning', state === 'warning');
+    status.classList.toggle('error', state === 'error');
+  }
+
+  function clearChannelInputs(name, { secretsOnly = false } = {}) {
+    if (name === 'telegram' && $('#builder-telegram-token')) {
+      $('#builder-telegram-token').value = '';
+    } else if (name === 'max' && $('#builder-max-token')) {
+      $('#builder-max-token').value = '';
+    } else if (name === 'email') {
+      if ($('#builder-mail-password')) $('#builder-mail-password').value = '';
+      if (!secretsOnly) {
+        if ($('#builder-mail-hosts')) $('#builder-mail-hosts').value = '';
+        if ($('#builder-mail-user')) $('#builder-mail-user').value = '';
+      }
+    }
+  }
+
   async function saveBuilderChannel(name) {
+    const card = $(`[data-channel-card="${name}"]`);
+    const config = channelConfigPayload(name);
+    if (name === 'email' && $('#builder-mail-hosts')?.value.trim() && (!config.mail_imap_host || !config.mail_smtp_host)) {
+      const msg = 'Укажите адреса серверов IMAP и SMTP через «/», например: imap.mail.ru:993 / smtp.mail.ru:465.';
+      setChannelCardStatus(card, 'error', `Ошибка: ${msg}`);
+      toast(msg);
+      return;
+    }
     try {
       const result = await api('/api/v1/settings/channels', {
         method: 'PUT',
-        body: JSON.stringify(channelConfigPayload(name))
+        body: JSON.stringify(config)
       });
       builderDirty.channels = false;
-      toast(result.restart_required ? 'Канал сохранён и запущен' : 'Настройки канала сохранены');
+      clearChannelInputs(name, { secretsOnly: true });
+      toast(result.restart_required ? 'Канал сохранён и перезапущен' : 'Настройки канала сохранены');
       await loadBuilderSettings();
     } catch (error) {
+      setChannelCardStatus(card, 'error', `Ошибка: ${error.message}`);
       toast(error.message);
     }
   }
@@ -1835,6 +1894,7 @@
     try {
       await api(`/api/v1/settings/channels/${name}`, { method: 'DELETE' });
       builderDirty.channels = false;
+      clearChannelInputs(name, { secretsOnly: false });
       await loadBuilderSettings();
       toast('Канал отключён');
     } catch (error) {
@@ -1843,44 +1903,73 @@
   }
 
   async function checkBuilderChannel(name) {
+    const card = $(`[data-channel-card="${name}"]`);
     const config = channelConfigPayload(name);
-    const complete =
-      name === 'email'
-        ? config.mail_imap_host && config.mail_smtp_host && config.mail_user && config.mail_password
-        : config[`${name}_token`];
-    if (complete) {
+    if (name === 'email' && $('#builder-mail-hosts')?.value.trim() && (!config.mail_imap_host || !config.mail_smtp_host)) {
+      const msg = 'Укажите адреса серверов IMAP и SMTP через «/», например: imap.mail.ru:993 / smtp.mail.ru:465.';
+      setChannelCardStatus(card, 'error', `Ошибка: ${msg}`);
+      toast(msg);
+      return;
+    }
+    let shouldSave = false;
+    if (name === 'email') {
+      const rawHosts = ($('#builder-mail-hosts')?.value || '').trim();
+      const rawUser = config.mail_user;
+      const hasPassword = config.mail_password.trim() !== '';
+      const alreadyConfigured = card?.dataset?.configured === 'true';
+      const hostsChanged = rawHosts !== (card?.dataset?.savedHosts || '').trim();
+      const userChanged = rawUser.toLowerCase() !== (card?.dataset?.savedUser || '').trim().toLowerCase();
+      shouldSave = hasPassword || (alreadyConfigured ? hostsChanged || userChanged : Boolean(rawHosts || rawUser));
+    } else {
+      shouldSave = Boolean(config[`${name}_token`]);
+    }
+    setChannelCardStatus(card, 'checking', 'Проверяем…');
+    if (shouldSave) {
       try {
         await api('/api/v1/settings/channels', { method: 'PUT', body: JSON.stringify(config) });
+        builderDirty.channels = false;
+        clearChannelInputs(name, { secretsOnly: true });
       } catch (error) {
+        setChannelCardStatus(card, 'error', `Ошибка: ${error.message}`);
         toast(error.message);
         return;
       }
     }
-    const card = $(`[data-channel-card="${name}"]`);
-    const status = $('.channel-status', card);
-    if (status) {
-      status.textContent = 'Проверяем…';
-      status.classList.remove('configured');
-    }
     try {
       const result = await api(`/api/v1/settings/channels/${name}/check`, { method: 'POST', body: '{}' });
-      if (status) {
-        status.textContent = result.ok ? result.message || 'Связь установлена' : `Ошибка: ${result.message || 'проверка не прошла'}`;
-        status.classList.toggle('configured', !!result.ok);
-      }
       if (result.ok) {
+        const isWarning = result.metadata?.status === 'warning' && !!result.message;
+        setChannelCardStatus(
+          card,
+          isWarning ? 'warning' : 'ok',
+          isWarning ? `Предупреждение: ${result.message}` : result.message || 'Связь установлена'
+        );
         const disable = $('[data-disable-channel]', card);
         if (disable) disable.hidden = false;
+        if (card) card.dataset.configured = 'true';
         const ownerElement = $(`[data-channel-owner="${name}"]`, card);
         const owner = result.bot_username ? `@${result.bot_username}` : result.email_user || result.bot_name || '';
         if (ownerElement && owner) ownerElement.textContent = `Подключено: ${owner}`;
+        if (name === 'email') {
+          if (card && result.metadata?.mail_imap_host && result.metadata?.mail_smtp_host) {
+            card.dataset.savedHosts = `${result.metadata.mail_imap_host} / ${result.metadata.mail_smtp_host}`;
+          }
+          if (card && (result.email_user || result.metadata?.email_user)) {
+            card.dataset.savedUser = result.email_user || result.metadata.email_user;
+          }
+          if ($('#builder-mail-password')) {
+            $('#builder-mail-password').placeholder = 'Пароль сохранён — оставьте пустым, чтобы не менять';
+          }
+        }
         refreshConnectedChannels();
+      } else {
+        const msg = result.message || 'не удалось проверить подключение';
+        setChannelCardStatus(card, 'error', `Ошибка: ${msg}`);
+        toast(msg);
       }
     } catch (error) {
-      if (status) {
-        status.textContent = `Ошибка: ${error.message}`;
-        status.classList.remove('configured');
-      }
+      setChannelCardStatus(card, 'error', `Ошибка: ${error.message}`);
+      toast(error.message);
     }
   }
 

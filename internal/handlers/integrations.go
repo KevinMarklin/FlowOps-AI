@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -34,7 +36,31 @@ type IntegrationsHandler struct {
 	restartChannels func(string, map[string]string)
 	channelLoader   func(context.Context, string) (channels.Config, error)
 	validateChannel func(context.Context, string, map[string]string) (string, string, map[string]string, error)
+	httpClient      *http.Client
+	telegramAPIBase string
+	maxAPIBase      string
+	checkEmail      func(context.Context, string, string, string, string) error
+	channelStore    channelSettingsStore
 }
+
+type channelSettingsStore interface {
+	LoadChannelSettings(ctx context.Context, tenant string) (raw []byte, metadataRaw []byte, err error)
+	SaveChannelSettings(ctx context.Context, tenant, channel string, identities []string, label string, sealedValues map[string]string, metadata map[string]string) error
+	DeleteChannelSettings(ctx context.Context, tenant, channel string, keys []string) error
+	SaveChannelMetadata(ctx context.Context, tenant, channel string, metadata map[string]string) error
+}
+
+var errChannelConflict = errors.New("channel conflict")
+
+type channelConflictError struct {
+	label string
+}
+
+func (e *channelConflictError) Error() string {
+	return fmt.Sprintf("Этот канал (%s) уже используется в другом рабочем пространстве", e.label)
+}
+
+func (e *channelConflictError) Unwrap() error { return errChannelConflict }
 
 func NewIntegrationsHandler(db *pgxpool.Pool) *IntegrationsHandler {
 	return &IntegrationsHandler{db: db}
@@ -305,10 +331,9 @@ func (h *IntegrationsHandler) ChannelSettings(w http.ResponseWriter, r *http.Req
 	}
 	if r.Method == http.MethodGet {
 		tenant := security.TenantID(r.Context())
-		var raw, metadataRaw []byte
-		err := h.db.QueryRow(r.Context(), `SELECT channel_config,channel_metadata FROM app_settings WHERE tenant_id=$1 AND id=TRUE`, tenant).Scan(&raw, &metadataRaw)
+		raw, metadataRaw, err := h.store().LoadChannelSettings(r.Context(), tenant)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			writeError(w, 500, "failed to load channel settings")
+			writeError(w, 500, "Не удалось загрузить настройки каналов связи")
 			return
 		}
 		values := h.effectiveChannelValues(r.Context(), tenant, raw)
@@ -342,6 +367,12 @@ func (h *IntegrationsHandler) ChannelSettings(w http.ResponseWriter, r *http.Req
 			if strings.TrimSpace(entry["email_user"]) == "" {
 				entry["email_user"] = strings.TrimSpace(values["mail_user"])
 			}
+			if strings.TrimSpace(entry["mail_imap_host"]) == "" {
+				entry["mail_imap_host"] = strings.TrimSpace(values["mail_imap_host"])
+			}
+			if strings.TrimSpace(entry["mail_smtp_host"]) == "" {
+				entry["mail_smtp_host"] = strings.TrimSpace(values["mail_smtp_host"])
+			}
 		}
 		for _, channel := range metadata {
 			channel["last_error"] = security.SafeChannelError(channel["last_error"])
@@ -351,43 +382,67 @@ func (h *IntegrationsHandler) ChannelSettings(w http.ResponseWriter, r *http.Req
 	}
 	if r.Method != http.MethodPut {
 		w.Header().Set("Allow", "GET, PUT")
-		writeError(w, 405, "method not allowed")
+		writeError(w, 405, "Метод не поддерживается")
 		return
 	}
 	var values map[string]string
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&values); err != nil {
-		writeError(w, 400, "invalid JSON body")
+		writeError(w, 400, "Некорректный формат JSON")
 		return
 	}
 	for key, value := range values {
 		if key != "telegram_token" && key != "max_token" && key != "mail_imap_host" && key != "mail_smtp_host" && key != "mail_user" && key != "mail_password" || len(value) > 4096 || strings.ContainsAny(value, "\r\n\x00") {
-			writeError(w, 400, "invalid channel configuration")
+			writeError(w, 400, "Некорректные параметры канала связи")
 			return
 		}
 	}
 	tenant := security.TenantID(r.Context())
-	channel := channelFromValues(values)
-	if channel == "email" {
-		values["mail_user"] = strings.ToLower(strings.TrimSpace(values["mail_user"]))
-	}
+	channel := channelFromSubmission(values)
 	if channel == "" {
-		writeError(w, 400, "exactly one channel configuration is required")
+		writeError(w, 400, "Передайте настройки только одного канала за один запрос")
 		return
+	}
+	switch channel {
+	case "telegram":
+		values["telegram_token"] = strings.TrimSpace(values["telegram_token"])
+	case "max":
+		values["max_token"] = strings.TrimSpace(values["max_token"])
+	case "email":
+		values["mail_imap_host"] = strings.TrimSpace(values["mail_imap_host"])
+		values["mail_smtp_host"] = strings.TrimSpace(values["mail_smtp_host"])
+		values["mail_user"] = strings.ToLower(strings.TrimSpace(values["mail_user"]))
+		if strings.TrimSpace(values["mail_password"]) == "" {
+			saved := h.loadChannelConfig(r.Context(), tenant)
+			savedIMAP := strings.TrimSpace(saved["mail_imap_host"])
+			savedSMTP := strings.TrimSpace(saved["mail_smtp_host"])
+			savedUser := strings.ToLower(strings.TrimSpace(saved["mail_user"]))
+			savedPass := saved["mail_password"]
+			if values["mail_imap_host"] == "" && values["mail_smtp_host"] == "" && values["mail_user"] == "" &&
+				savedIMAP != "" && savedSMTP != "" && savedUser != "" && strings.TrimSpace(savedPass) != "" {
+				values["mail_imap_host"] = savedIMAP
+				values["mail_smtp_host"] = savedSMTP
+				values["mail_user"] = savedUser
+				values["mail_password"] = savedPass
+			} else if strings.EqualFold(values["mail_imap_host"], savedIMAP) &&
+				strings.EqualFold(values["mail_smtp_host"], savedSMTP) &&
+				strings.EqualFold(values["mail_user"], savedUser) &&
+				strings.TrimSpace(savedPass) != "" {
+				values["mail_password"] = savedPass
+			} else if savedIMAP != "" || savedSMTP != "" || savedUser != "" {
+				if values["mail_imap_host"] != "" && values["mail_smtp_host"] != "" && values["mail_user"] != "" {
+					writeError(w, http.StatusBadRequest, "При изменении почтового ящика или серверов IMAP/SMTP укажите пароль приложения заново.")
+					return
+				}
+			}
+		}
 	}
 	identity, label, metadata, err := h.validateChannelIdentity(r.Context(), channel, values)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	tx, err := h.db.Begin(r.Context())
-	if err != nil {
-		writeError(w, 500, "failed to save channel settings")
-		return
-	}
-	defer tx.Rollback(r.Context())
-	_, _ = tx.Exec(r.Context(), `DELETE FROM channel_bindings WHERE tenant_id=$1 AND channel=$2`, tenant, channel)
 	identities := []string{identity}
 	if channel == "telegram" || channel == "max" {
 		tokenKey := "telegram_token"
@@ -396,29 +451,17 @@ func (h *IntegrationsHandler) ChannelSettings(w http.ResponseWriter, r *http.Req
 		}
 		identities = append(identities, channels.ChannelTokenIdentity(channel, values[tokenKey]))
 	}
-	for _, bindingIdentity := range identities {
-		if _, err = tx.Exec(r.Context(), `INSERT INTO channel_bindings(identity,tenant_id,channel) VALUES($1,$2,$3)`, bindingIdentity, tenant, channel); err != nil {
-			var pgErr *pgconn.PgError
-			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-				_ = tx.Rollback(r.Context())
-				writeError(w, http.StatusConflict, fmt.Sprintf("Этот канал (%s) уже используется в другом рабочем пространстве", label))
-				return
-			}
-			writeError(w, 500, "failed to reserve channel identity")
-			return
-		}
-	}
 	sealedValues, sealErr := security.SealChannelConfig(tenant, values)
 	if sealErr != nil {
-		writeError(w, 500, "failed to protect channel credentials")
+		writeError(w, 500, "Не удалось зашифровать учётные данные канала")
 		return
 	}
-	if _, err = tx.Exec(r.Context(), `INSERT INTO app_settings(tenant_id,id,channel_config,channel_metadata) VALUES($1,TRUE,$2::jsonb,$3::jsonb) ON CONFLICT (tenant_id,id) DO UPDATE SET channel_config=app_settings.channel_config || EXCLUDED.channel_config,channel_metadata=jsonb_set(app_settings.channel_metadata,ARRAY[$4],COALESCE(app_settings.channel_metadata->$4,'{}'::jsonb)||$5::jsonb,TRUE)`, tenant, mustJSON(sealedValues), `{}`, channel, mustJSON(metadata)); err != nil {
-		writeError(w, 500, "failed to save channel settings")
-		return
-	}
-	if err = tx.Commit(r.Context()); err != nil {
-		writeError(w, 500, "failed to save channel settings")
+	if err := h.store().SaveChannelSettings(r.Context(), tenant, channel, identities, label, sealedValues, metadata); err != nil {
+		if errors.Is(err, errChannelConflict) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeError(w, 500, "Не удалось сохранить настройки канала")
 		return
 	}
 	if h.restartChannels != nil {
@@ -435,39 +478,12 @@ func (h *IntegrationsHandler) DeleteChannel(w http.ResponseWriter, r *http.Reque
 	keys := map[string][]string{"telegram": {"telegram_token"}, "max": {"max_token"}, "email": {"mail_imap_host", "mail_smtp_host", "mail_user", "mail_password"}}
 	selected, ok := keys[channel]
 	if !ok {
-		writeError(w, http.StatusBadRequest, "unknown channel")
+		writeError(w, http.StatusBadRequest, "Неизвестный канал связи")
 		return
 	}
 	tenant := security.TenantID(r.Context())
-	tx, err := h.db.Begin(r.Context())
-	if err != nil {
-		writeError(w, 500, "failed to disable channel")
-		return
-	}
-	defer tx.Rollback(r.Context())
-	var raw, metadataRaw []byte
-	if err = tx.QueryRow(r.Context(), `SELECT channel_config,channel_metadata FROM app_settings WHERE tenant_id=$1 AND id=TRUE FOR UPDATE`, tenant).Scan(&raw, &metadataRaw); err != nil {
-		writeError(w, 500, "failed to load channel settings")
-		return
-	}
-	values, metadata := map[string]string{}, map[string]map[string]string{}
-	_ = json.Unmarshal(raw, &values)
-	_ = json.Unmarshal(metadataRaw, &metadata)
-	for _, key := range selected {
-		// Empty values explicitly suppress the default workspace .env fallback.
-		values[key] = ""
-	}
-	delete(metadata, channel)
-	if _, err = tx.Exec(r.Context(), `UPDATE app_settings SET channel_config=$1::jsonb,channel_metadata=$2::jsonb WHERE tenant_id=$3 AND id=TRUE`, mustJSON(values), mustJSON(metadata), tenant); err != nil {
-		writeError(w, 500, "failed to disable channel")
-		return
-	}
-	if _, err = tx.Exec(r.Context(), `DELETE FROM channel_bindings WHERE tenant_id=$1 AND channel=$2`, tenant, channel); err != nil {
-		writeError(w, 500, "failed to release channel identity")
-		return
-	}
-	if err = tx.Commit(r.Context()); err != nil {
-		writeError(w, 500, "failed to disable channel")
+	if err := h.store().DeleteChannelSettings(r.Context(), tenant, channel, selected); err != nil {
+		writeError(w, 500, "Не удалось отключить канал связи")
 		return
 	}
 	if h.restartChannels != nil {
@@ -482,30 +498,32 @@ func (h *IntegrationsHandler) DeleteChannel(w http.ResponseWriter, r *http.Reque
 
 func mustJSON(value any) string { data, _ := json.Marshal(value); return string(data) }
 
-func channelFromValues(values map[string]string) string {
-	count, channel := 0, ""
-	for _, key := range []string{"telegram_token", "max_token", "mail_user"} {
-		if strings.TrimSpace(values[key]) != "" {
-			count++
-			switch key {
-			case "telegram_token":
-				channel = "telegram"
-			case "max_token":
-				channel = "max"
-			default:
-				channel = "email"
-			}
+func channelFromSubmission(values map[string]string) string {
+	if len(values) == 0 {
+		return ""
+	}
+	seen := map[string]bool{}
+	for key := range values {
+		switch key {
+		case "telegram_token":
+			seen["telegram"] = true
+		case "max_token":
+			seen["max"] = true
+		case "mail_imap_host", "mail_smtp_host", "mail_user", "mail_password":
+			seen["email"] = true
 		}
 	}
-	if count == 1 {
-		return channel
+	if len(seen) != 1 {
+		return ""
+	}
+	for ch := range seen {
+		return ch
 	}
 	return ""
 }
 
 func (h *IntegrationsHandler) loadChannelConfig(ctx context.Context, tenant string) map[string]string {
-	var raw []byte
-	_ = h.db.QueryRow(ctx, `SELECT channel_config FROM app_settings WHERE tenant_id=$1 AND id=TRUE`, tenant).Scan(&raw)
+	raw, _, _ := h.store().LoadChannelSettings(ctx, tenant)
 	return h.effectiveChannelValues(ctx, tenant, raw)
 }
 
@@ -528,10 +546,26 @@ func (h *IntegrationsHandler) effectiveChannelValues(ctx context.Context, tenant
 	return values
 }
 
+var telegramTokenPattern = regexp.MustCompile(`^[0-9]{3,20}:[A-Za-z0-9_-]{10,256}$`)
+
 func (h *IntegrationsHandler) validateAndIdentifyChannel(ctx context.Context, channel string, values map[string]string) (string, string, map[string]string, error) {
 	switch channel {
 	case "telegram":
 		token := strings.TrimSpace(values["telegram_token"])
+		if token == "" {
+			return "", "", nil, errors.New("Укажите токен Telegram-бота (его можно получить у @BotFather).")
+		}
+		if !telegramTokenPattern.MatchString(token) {
+			return "", "", nil, errors.New("Неверный формат токена Telegram-бота. Укажите токен вида 123456789:AAH... без префикса bot и пробелов.")
+		}
+		tgBase := strings.TrimRight(strings.TrimSpace(h.telegramAPIBase), "/")
+		if tgBase == "" {
+			if envBase := strings.TrimRight(strings.TrimSpace(os.Getenv("TELEGRAM_API_URL")), "/"); envBase != "" {
+				tgBase = envBase
+			} else {
+				tgBase = "https://api.telegram.org"
+			}
+		}
 		var payload struct {
 			OK     bool `json:"ok"`
 			Result struct {
@@ -541,8 +575,11 @@ func (h *IntegrationsHandler) validateAndIdentifyChannel(ctx context.Context, ch
 			} `json:"result"`
 			Description string `json:"description"`
 		}
-		if err := getJSON(ctx, "https://api.telegram.org/bot"+token+"/getMe", "", &payload); err != nil || !payload.OK || payload.Result.ID == 0 {
-			return "", "", nil, errors.New("Telegram token is invalid or getMe failed")
+		if err := h.getJSON(ctx, tgBase+"/bot"+token+"/getMe", "", &payload, false); err != nil {
+			return "", "", nil, errors.New(classifyRemoteAPIError("Telegram", err))
+		}
+		if !payload.OK || payload.Result.ID == 0 {
+			return "", "", nil, errors.New("Сервер Telegram не подтвердил данные бота. Проверьте актуальность токена у @BotFather.")
 		}
 		var webhook struct {
 			OK     bool `json:"ok"`
@@ -550,7 +587,7 @@ func (h *IntegrationsHandler) validateAndIdentifyChannel(ctx context.Context, ch
 				URL string `json:"url"`
 			} `json:"result"`
 		}
-		_ = getJSON(ctx, "https://api.telegram.org/bot"+token+"/getWebhookInfo", "", &webhook)
+		_ = h.getJSON(ctx, tgBase+"/bot"+token+"/getWebhookInfo", "", &webhook, false)
 		identity := fmt.Sprintf("tg:%d", payload.Result.ID)
 		label := "@" + payload.Result.Username
 		if payload.Result.Username == "" {
@@ -564,6 +601,12 @@ func (h *IntegrationsHandler) validateAndIdentifyChannel(ctx context.Context, ch
 		return identity, label, meta, nil
 	case "max":
 		token := strings.TrimSpace(values["max_token"])
+		if token == "" {
+			return "", "", nil, errors.New("Укажите токен бота MAX.")
+		}
+		if strings.ContainsAny(token, " \t\r\n\x00") || len(token) < 8 {
+			return "", "", nil, errors.New("Неверный формат токена бота MAX. Удалите пробелы и проверьте токен.")
+		}
 		var payload struct {
 			UserID    int64  `json:"user_id"`
 			ID        int64  `json:"id"`
@@ -571,22 +614,25 @@ func (h *IntegrationsHandler) validateAndIdentifyChannel(ctx context.Context, ch
 			Name      string `json:"name"`
 			FirstName string `json:"first_name"`
 		}
-		maxBase := strings.TrimRight(strings.TrimSpace(os.Getenv("MAX_API_URL")), "/")
+		maxBase := strings.TrimRight(strings.TrimSpace(h.maxAPIBase), "/")
+		if maxBase == "" {
+			maxBase = strings.TrimRight(strings.TrimSpace(os.Getenv("MAX_API_URL")), "/")
+		}
 		if maxBase == "" {
 			maxBase = "https://platform-api2.max.ru"
 		}
 		if !strings.HasPrefix(strings.ToLower(maxBase), "https://") {
-			return "", "", nil, errors.New("MAX_API_URL must use https://")
+			return "", "", nil, errors.New("Адрес MAX API должен использовать протокол HTTPS.")
 		}
-		if err := getJSON(ctx, maxBase+"/me", token, &payload); err != nil {
-			return "", "", nil, errors.New("MAX token is invalid or getMe failed")
+		if err := h.getJSON(ctx, maxBase+"/me", token, &payload, true); err != nil {
+			return "", "", nil, errors.New(classifyRemoteAPIError("MAX", err))
 		}
 		id := payload.UserID
 		if id == 0 {
 			id = payload.ID
 		}
 		if id == 0 {
-			return "", "", nil, errors.New("MAX getMe returned no bot identifier")
+			return "", "", nil, errors.New("Сервер MAX не вернул идентификатор бота. Проверьте права и актуальность токена.")
 		}
 		name := payload.Name
 		if name == "" {
@@ -601,22 +647,41 @@ func (h *IntegrationsHandler) validateAndIdentifyChannel(ctx context.Context, ch
 		}
 		return fmt.Sprintf("max:%d", id), username, map[string]string{"bot_id": fmt.Sprint(id), "bot_username": payload.Username, "bot_name": name, "status": "connected", "last_error": ""}, nil
 	case "email":
+		imapHost := strings.TrimSpace(values["mail_imap_host"])
+		smtpHost := strings.TrimSpace(values["mail_smtp_host"])
+		if imapHost == "" || smtpHost == "" {
+			return "", "", nil, errors.New("Укажите адреса серверов IMAP и SMTP через «/», например: imap.mail.ru:993 / smtp.mail.ru:465.")
+		}
 		user := strings.TrimSpace(values["mail_user"])
 		parsedUser, err := mail.ParseAddress(user)
-		if err != nil {
-			return "", "", nil, errors.New("invalid email login")
+		if err != nil || user == "" {
+			return "", "", nil, errors.New("Укажите корректный адрес почтового ящика.")
 		}
-		if strings.TrimSpace(values["mail_password"]) == "" || strings.TrimSpace(values["mail_imap_host"]) == "" || strings.TrimSpace(values["mail_smtp_host"]) == "" {
-			return "", "", nil, errors.New("IMAP, SMTP, email and password are required")
+		if strings.TrimSpace(values["mail_password"]) == "" {
+			return "", "", nil, errors.New("Укажите пароль приложения для почтового ящика.")
 		}
-		if err := channels.CheckEmailCredentials(ctx, values["mail_imap_host"], values["mail_smtp_host"], user, values["mail_password"]); err != nil {
-			return "", "", nil, errors.New("IMAP/SMTP login validation failed")
+		verifier := h.checkEmail
+		if verifier == nil {
+			verifier = channels.CheckEmailCredentials
 		}
-		host := strings.ToLower(strings.TrimSpace(values["mail_imap_host"]))
+		if err := verifier(ctx, imapHost, smtpHost, user, values["mail_password"]); err != nil {
+			safe := security.SafeChannelError(err.Error())
+			if safe == "" {
+				safe = "Не удалось проверить подключение к почтовым серверам IMAP/SMTP."
+			}
+			return "", "", nil, errors.New(safe)
+		}
+		host := strings.ToLower(imapHost)
 		identity := "mail:" + strings.ToLower(parsedUser.Address) + "@" + host
-		return identity, strings.ToLower(parsedUser.Address), map[string]string{"email_user": parsedUser.Address, "status": "connected", "last_error": ""}, nil
+		return identity, strings.ToLower(parsedUser.Address), map[string]string{
+			"email_user":     parsedUser.Address,
+			"mail_imap_host": imapHost,
+			"mail_smtp_host": smtpHost,
+			"status":         "connected",
+			"last_error":     "",
+		}, nil
 	}
-	return "", "", nil, errors.New("unknown channel")
+	return "", "", nil, errors.New("Неизвестный канал связи")
 }
 
 func (h *IntegrationsHandler) validateChannelIdentity(ctx context.Context, channel string, values map[string]string) (string, string, map[string]string, error) {
@@ -626,8 +691,43 @@ func (h *IntegrationsHandler) validateChannelIdentity(ctx context.Context, chann
 	return h.validateAndIdentifyChannel(ctx, channel, values)
 }
 
-func getJSON(ctx context.Context, endpoint, authorization string, target any) error {
-	checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+type remoteHTTPStatusError struct {
+	Code int
+}
+
+func (e *remoteHTTPStatusError) Error() string {
+	return fmt.Sprintf("HTTP %d", e.Code)
+}
+
+func (h *IntegrationsHandler) clientFor(useMaxCA bool) *http.Client {
+	if h.httpClient != nil {
+		return h.httpClient
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	if useMaxCA {
+		if caFile := strings.TrimSpace(os.Getenv("MAX_CA_FILE")); caFile != "" {
+			roots, err := x509.SystemCertPool()
+			if err != nil || roots == nil {
+				roots = x509.NewCertPool()
+			}
+			if pemData, readErr := os.ReadFile(caFile); readErr == nil && roots.AppendCertsFromPEM(pemData) {
+				tlsCfg.RootCAs = roots
+			}
+		}
+	}
+	transport.TLSClientConfig = tlsCfg
+	return &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+func (h *IntegrationsHandler) getJSON(ctx context.Context, endpoint, authorization string, target any, useMaxCA bool) error {
+	checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	request, err := http.NewRequestWithContext(checkCtx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -636,15 +736,67 @@ func getJSON(ctx context.Context, endpoint, authorization string, target any) er
 	if authorization != "" {
 		request.Header.Set("Authorization", authorization)
 	}
-	response, err := (&http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(request)
+	response, err := h.clientFor(useMaxCA).Do(request)
 	if err != nil {
 		return err
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return fmt.Errorf("remote check returned %s", response.Status)
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+		return &remoteHTTPStatusError{Code: response.StatusCode}
 	}
 	return json.NewDecoder(io.LimitReader(response.Body, 8192)).Decode(target)
+}
+
+func classifyRemoteAPIError(service string, err error) string {
+	if err == nil {
+		return ""
+	}
+	var statusErr *remoteHTTPStatusError
+	if errors.As(err, &statusErr) {
+		switch statusErr.Code {
+		case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+			if service == "Telegram" {
+				return fmt.Sprintf("Токен Telegram-бота отклонён сервером Telegram (HTTP %d). Проверьте токен у @BotFather.", statusErr.Code)
+			}
+			return fmt.Sprintf("Токен бота %s отклонён сервером (HTTP %d). Проверьте актуальность токена.", service, statusErr.Code)
+		case http.StatusTooManyRequests:
+			return fmt.Sprintf("Сервер %s временно ограничил частоту запросов (HTTP 429). Повторите проверку через минуту.", service)
+		default:
+			if statusErr.Code >= 500 {
+				return fmt.Sprintf("Сервер %s временно недоступен (HTTP %d). Повторите попытку позже.", service, statusErr.Code)
+			}
+			return fmt.Sprintf("Сервер %s вернул ошибку (HTTP %d). Проверьте параметры подключения.", service, statusErr.Code)
+		}
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Sprintf("Превышено время ожидания ответа от сервера %s. Проверьте доступ к сети, прокси или настройки файрвола.", service)
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return fmt.Sprintf("Превышено время ожидания ответа от сервера %s. Проверьте доступ к сети, прокси или настройки файрвола.", service)
+	}
+	var certInvalid x509.CertificateInvalidError
+	var unknownAuth x509.UnknownAuthorityError
+	var hostnameErr x509.HostnameError
+	var recordErr tls.RecordHeaderError
+	if errors.As(err, &certInvalid) || errors.As(err, &unknownAuth) || errors.As(err, &hostnameErr) || errors.As(err, &recordErr) {
+		return fmt.Sprintf("Ошибка защищённого TLS-соединения с сервером %s. Проверьте сертификаты CA и системное время.", service)
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return fmt.Sprintf("Не удалось определить адрес сервера %s (ошибка DNS). Проверьте доступ к сети и настройки DNS.", service)
+	}
+	var syntaxErr *json.SyntaxError
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &syntaxErr) || errors.As(err, &typeErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return fmt.Sprintf("Сервер %s вернул некорректный ответ. Проверьте адрес API и параметры подключения.", service)
+	}
+	// Never echo *url.Error directly because Telegram URLs contain the bot token.
+	if service == "Telegram" {
+		return "Не удалось подключиться к серверу Telegram. Проверьте доступность api.telegram.org из сети сервера или контейнера."
+	}
+	return fmt.Sprintf("Не удалось подключиться к серверу %s. Проверьте сетевой доступ и адрес API.", service)
 }
 
 func (h *IntegrationsHandler) CheckChannel(w http.ResponseWriter, r *http.Request) {
@@ -653,18 +805,18 @@ func (h *IntegrationsHandler) CheckChannel(w http.ResponseWriter, r *http.Reques
 	}
 	channel := r.PathValue("channel")
 	if channel != "telegram" && channel != "max" && channel != "email" {
-		writeError(w, 400, "unknown channel")
+		writeError(w, 400, "Неизвестный канал связи")
 		return
 	}
 	tenant := security.TenantID(r.Context())
 	values := h.loadChannelConfig(r.Context(), tenant)
 	_, _, metadata, err := h.validateChannelIdentity(r.Context(), channel, values)
 	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "channel": channel, "message": err.Error()})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "channel": channel, "message": security.SafeChannelError(err.Error())})
 		return
 	}
-	if len(metadata) > 0 && h.db != nil {
-		_, _ = h.db.Exec(r.Context(), `INSERT INTO app_settings(tenant_id,id,channel_metadata) VALUES($3,TRUE,jsonb_build_object($1::text,$2::jsonb)) ON CONFLICT (tenant_id,id) DO UPDATE SET channel_metadata=jsonb_set(app_settings.channel_metadata,ARRAY[$1],COALESCE(app_settings.channel_metadata->$1,'{}'::jsonb)||$2::jsonb,TRUE)`, channel, mustJSON(metadata), tenant)
+	if len(metadata) > 0 {
+		_ = h.store().SaveChannelMetadata(r.Context(), tenant, channel, metadata)
 	}
 	response := map[string]any{"ok": true, "channel": channel, "metadata": metadata, "message": metadata["last_error"]}
 	if v := strings.TrimSpace(metadata["bot_username"]); v != "" {
@@ -677,6 +829,84 @@ func (h *IntegrationsHandler) CheckChannel(w http.ResponseWriter, r *http.Reques
 		response["email_user"] = v
 	}
 	writeJSON(w, http.StatusOK, response)
+}
+
+func (h *IntegrationsHandler) store() channelSettingsStore {
+	if h.channelStore != nil {
+		return h.channelStore
+	}
+	return pgChannelSettingsStore{db: h.db}
+}
+
+type pgChannelSettingsStore struct {
+	db *pgxpool.Pool
+}
+
+func (s pgChannelSettingsStore) LoadChannelSettings(ctx context.Context, tenant string) ([]byte, []byte, error) {
+	if s.db == nil {
+		return nil, nil, nil
+	}
+	var raw, metadataRaw []byte
+	err := s.db.QueryRow(ctx, `SELECT channel_config,channel_metadata FROM app_settings WHERE tenant_id=$1 AND id=TRUE`, tenant).Scan(&raw, &metadataRaw)
+	return raw, metadataRaw, err
+}
+
+func (s pgChannelSettingsStore) SaveChannelSettings(ctx context.Context, tenant, channel string, identities []string, label string, sealedValues map[string]string, metadata map[string]string) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	_, _ = tx.Exec(ctx, `DELETE FROM channel_bindings WHERE tenant_id=$1 AND channel=$2`, tenant, channel)
+	for _, bindingIdentity := range identities {
+		if _, err = tx.Exec(ctx, `INSERT INTO channel_bindings(identity,tenant_id,channel) VALUES($1,$2,$3)`, bindingIdentity, tenant, channel); err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+				_ = tx.Rollback(ctx)
+				return &channelConflictError{label: label}
+			}
+			return err
+		}
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO app_settings(tenant_id,id,channel_config,channel_metadata) VALUES($1,TRUE,$2::jsonb,$3::jsonb) ON CONFLICT (tenant_id,id) DO UPDATE SET channel_config=app_settings.channel_config || EXCLUDED.channel_config,channel_metadata=jsonb_set(app_settings.channel_metadata,ARRAY[$4],COALESCE(app_settings.channel_metadata->$4,'{}'::jsonb)||$5::jsonb,TRUE)`, tenant, mustJSON(sealedValues), `{}`, channel, mustJSON(metadata)); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (s pgChannelSettingsStore) DeleteChannelSettings(ctx context.Context, tenant, channel string, selected []string) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var raw, metadataRaw []byte
+	if err = tx.QueryRow(ctx, `SELECT channel_config,channel_metadata FROM app_settings WHERE tenant_id=$1 AND id=TRUE FOR UPDATE`, tenant).Scan(&raw, &metadataRaw); err != nil {
+		return err
+	}
+	values, metadata := map[string]string{}, map[string]map[string]string{}
+	_ = json.Unmarshal(raw, &values)
+	_ = json.Unmarshal(metadataRaw, &metadata)
+	for _, key := range selected {
+		// Empty values explicitly suppress the default workspace .env fallback.
+		values[key] = ""
+	}
+	delete(metadata, channel)
+	if _, err = tx.Exec(ctx, `UPDATE app_settings SET channel_config=$1::jsonb,channel_metadata=$2::jsonb WHERE tenant_id=$3 AND id=TRUE`, mustJSON(values), mustJSON(metadata), tenant); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `DELETE FROM channel_bindings WHERE tenant_id=$1 AND channel=$2`, tenant, channel); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (s pgChannelSettingsStore) SaveChannelMetadata(ctx context.Context, tenant, channel string, metadata map[string]string) error {
+	if s.db == nil {
+		return nil
+	}
+	_, err := s.db.Exec(ctx, `INSERT INTO app_settings(tenant_id,id,channel_metadata) VALUES($3,TRUE,jsonb_build_object($1::text,$2::jsonb)) ON CONFLICT (tenant_id,id) DO UPDATE SET channel_metadata=jsonb_set(app_settings.channel_metadata,ARRAY[$1],COALESCE(app_settings.channel_metadata->$1,'{}'::jsonb)||$2::jsonb,TRUE)`, channel, mustJSON(metadata), tenant)
+	return err
 }
 
 func (h *IntegrationsHandler) operatorAuthorized(w http.ResponseWriter, r *http.Request) bool {

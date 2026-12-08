@@ -483,12 +483,27 @@ func runMax(ctx context.Context, cfg Config, ingest IngestFunc, logger interface
 			}
 		}
 		if err != nil && ctx.Err() == nil {
-			cfg.updateStatus("max", "error", err.Error())
-			logger.Error("MAX polling failed", "error", err.Error())
+			cfg.updateStatus("max", "error", localizeMaxPollingError(err))
+			logger.Error("MAX polling failed", "error", "operation failed")
 			waitContext(ctx, 3*time.Second)
 		} else if err == nil {
 			cfg.updateStatus("max", "connected", "")
 		}
+	}
+}
+
+func localizeMaxPollingError(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(msg, "401") || strings.Contains(msg, "403"):
+		return "Токен бота MAX отклонён сервером"
+	case isTimeoutError(err):
+		return "Превышено время ожидания ответа от сервера MAX"
+	default:
+		return "Нет связи с сервером MAX"
 	}
 }
 

@@ -37,7 +37,7 @@ func runEmail(ctx context.Context, cfg Config, ingest IngestFunc, logger interfa
 	defer ticker.Stop()
 	for ctx.Err() == nil {
 		if err := pollEmail(ctx, cfg, ingest, logger); err != nil && ctx.Err() == nil {
-			cfg.updateStatus("email", "error", err.Error())
+			cfg.updateStatus("email", "error", localizeEmailError("IMAP", err).Error())
 			logger.Error("email polling failed", "error", err.Error())
 		} else if ctx.Err() == nil {
 			cfg.updateStatus("email", "connected", "")
@@ -301,39 +301,86 @@ func emailRequestKey(cfg Config, validity string, uid int) string {
 // before credentials are stored. Connections are TLS-only, matching workers.
 func CheckEmailCredentials(ctx context.Context, imapHost, smtpHost, user, password string) error {
 	if strings.ContainsAny(imapHost+smtpHost+user+password, "\r\n\x00") {
-		return errors.New("mail credentials contain invalid control characters")
+		return errors.New("Учётные данные почты содержат недопустимые управляющие символы.")
 	}
 	quotedUser, err := quoteIMAP(user)
 	if err != nil {
-		return err
+		return errors.New("Учётные данные почты содержат недопустимые управляющие символы.")
 	}
 	quotedPass, err := quoteIMAP(password)
 	if err != nil {
-		return err
+		return errors.New("Учётные данные почты содержат недопустимые управляющие символы.")
 	}
 	session, err := connectIMAP(ctx, imapHost)
 	if err != nil {
-		return err
+		return localizeEmailError("IMAP", err)
 	}
 	_, loginErr := session.command(ctx, "LOGIN "+quotedUser+" "+quotedPass)
 	session.cleanup()
 	if loginErr != nil {
-		return loginErr
+		if isTimeoutError(loginErr) {
+			return errors.New("Превышено время ожидания ответа при авторизации на сервере IMAP.")
+		}
+		if strings.Contains(loginErr.Error(), "IMAP command failed") {
+			return errors.New("Не удалось авторизоваться на сервере IMAP. Проверьте почту, пароль приложения и доступ по IMAP.")
+		}
+		return localizeEmailError("IMAP", loginErr)
 	}
 	conn, cleanup, err := dialMail(ctx, smtpHost)
 	if err != nil {
-		return err
+		return localizeEmailError("SMTP", err)
 	}
 	defer cleanup()
 	client, err := smtp.NewClient(conn, hostName(smtpHost))
 	if err != nil {
-		return err
+		if isTimeoutError(err) {
+			return errors.New("Превышено время ожидания ответа от сервера SMTP.")
+		}
+		return errors.New("Сервер SMTP вернул некорректный ответ при подключении. Проверьте адрес и порт SMTP.")
 	}
 	defer client.Close()
 	if err := client.Auth(smtp.PlainAuth("", user, password, hostName(smtpHost))); err != nil {
-		return err
+		if isTimeoutError(err) {
+			return errors.New("Превышено время ожидания ответа при авторизации на сервере SMTP.")
+		}
+		return errors.New("Не удалось авторизоваться на сервере SMTP. Проверьте адрес почты и пароль приложения.")
 	}
 	return nil
+}
+
+func localizeEmailError(stage string, err error) error {
+	if err == nil {
+		return nil
+	}
+	example := "imap.mail.ru:993"
+	if stage == "SMTP" {
+		example = "smtp.mail.ru:465"
+	}
+	var dialErr *mailDialError
+	if errors.As(err, &dialErr) {
+		switch dialErr.Kind {
+		case "format":
+			return fmt.Errorf("Некорректный адрес сервера %s: укажите хост и порт (например, %s).", stage, example)
+		case "forbidden":
+			return fmt.Errorf("Адрес сервера %s запрещён политикой безопасности.", stage)
+		case "dns":
+			return fmt.Errorf("Не удалось определить адрес сервера %s (ошибка DNS). Проверьте имя хоста.", stage)
+		case "timeout":
+			return fmt.Errorf("Превышено время ожидания ответа от сервера %s. Проверьте адрес, порт и доступ к сети.", stage)
+		case "tls":
+			return fmt.Errorf("Ошибка защищённого TLS-соединения с сервером %s. Проверьте порт TLS и сертификаты.", stage)
+		default:
+			return fmt.Errorf("Сервер %s недоступен. Проверьте адрес, порт и доступ к сети.", stage)
+		}
+	}
+	if isTimeoutError(err) {
+		return fmt.Errorf("Превышено время ожидания ответа от сервера %s.", stage)
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "IMAP command failed") {
+		return errors.New("Ошибка авторизации или чтения почтового ящика IMAP. Проверьте почту и пароль приложения.")
+	}
+	return fmt.Errorf("Ошибка подключения к серверу %s. Проверьте настройки почтового канала.", stage)
 }
 
 func isSystemEmailSender(address string) bool {

@@ -272,10 +272,27 @@ func runTelegramWithMetadata(ctx context.Context, tenantID, token string, builde
 		if err != nil && ctx.Err() == nil {
 			logger.Error("Telegram polling failed", "error", "operation failed")
 			if statusUpdate != nil {
-				statusUpdate("telegram", "error", err.Error())
+				statusUpdate("telegram", "error", localizeTelegramPollingError(err))
 			}
 			waitContext(ctx, 3*time.Second)
 		}
+	}
+}
+
+func localizeTelegramPollingError(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(msg, "409") || strings.Contains(msg, "conflict"):
+		return "Конфликт получения обновлений: активен другой обработчик бота или установлен webhook"
+	case strings.Contains(msg, "401") || strings.Contains(msg, "404") || strings.Contains(msg, "unauthorized"):
+		return "Токен Telegram-бота отклонён сервером Telegram"
+	case isTimeoutError(err):
+		return "Превышено время ожидания ответа от сервера Telegram"
+	default:
+		return "Нет связи с сервером Telegram"
 	}
 }
 
