@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="/ticket-rows.css?v=1">
   <link rel="stylesheet" href="/wow.css?v=2">
   <link rel="stylesheet" href="/refresh.css?v=shell-2">
-  <link rel="stylesheet" href="/studio.css?v=14">
+  <link rel="stylesheet" href="/studio.css?v=15">
   <script src="/navigation.js?v=shell-1" defer></script>
   <script src="/ui-components.js?v=1" defer></script>
   <link rel="icon" type="image/png" href="/assets/flowops-mark.png">
@@ -165,7 +165,7 @@
          </div>
        </div>
        </details>
-           <div class="panel history-panel"><div class="panel-title"><div><h2>Мои обращения</h2></div><button type="button" aria-label="Обновить историю" id="refresh-history" class="icon-button" title="Обновить">↻</button></div><label class="search-field" for="history-search">Найти обращение<input id="history-search" type="search" placeholder="ID, слово или фраза" autocomplete="off"></label><div id="history-list" class="history-list"><p class="muted">Здесь появятся ваши обращения и ответы специалистов.</p></div><div class="ticket-paging"><p id="history-page-note" class="muted"></p><button id="history-newest" type="button" class="secondary-button" hidden>К последним</button><button id="history-older" type="button" class="secondary-button" hidden>Более ранние</button></div></div>
+           <div class="panel history-panel"><div class="panel-title"><div><h2>Мои обращения</h2></div><button type="button" aria-label="Обновить историю" id="refresh-history" class="icon-button" title="Обновить">↻</button></div><div class="history-filters"><label class="search-field" for="history-search">Найти обращение<input id="history-search" type="search" placeholder="ID, слово или фраза" autocomplete="off"></label><label for="history-status">Статус<select id="history-status"><option value="">Все статусы</option><option value="new">Новые</option><option value="in_progress">В работе</option><option value="closed">Закрытые</option></select></label></div><div id="history-list" class="history-list"><p class="muted">Здесь появятся ваши обращения и ответы специалистов.</p></div><div class="ticket-paging"><p id="history-page-note" class="muted"></p><button id="history-newest" type="button" class="secondary-button" hidden>К последним</button><button id="history-older" type="button" class="secondary-button" hidden>Более ранние</button></div></div>
       </section>
       <section id="incidents" class="view">
         <div class="page-heading"><div><h1>Массовые инциденты</h1><p class="lede">Объединяйте обращения об общем сбое и сообщайте сотрудникам о ходе восстановления.</p></div></div>
@@ -322,7 +322,7 @@
    </main>
   <footer class="site-footer"><nav aria-label="Справочные ссылки"><a href="/documentation">Документация</a><a href="/license">Лицензия Apache 2.0</a><a href="/documentation/data">Обработка данных</a><a href="/documentation/troubleshooting">Помощь</a></nav><p>© 2026 Авторы FlowOps AI. Проект распространяется по Apache License 2.0. Сторонние компоненты сохраняют свои лицензии.</p><a href="https://github.com/KevinMarklin/FlowOps-AI" target="_blank" rel="noopener noreferrer">GitHub</a></footer>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-    <script src="/routes.js?v=shell-1"></script><script src="/wow.js?v=3"></script><script src="/app.js?v=request-disclosure-1"></script>
+    <script src="/routes.js?v=shell-1"></script><script src="/wow.js?v=3"></script><script src="/app.js?v=history-status-1"></script>
     <script src="/dialogue.js?v=compact-send-1"></script>
 <script src="/platform.js?v=1"></script>
 <script src="/analytics.js?v=recent-beta112-4"></script>

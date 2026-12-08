@@ -124,7 +124,7 @@
     state.pendingTicket = null;
     state.tickets = []; state.currentTicketId = null; state.replyDrafts.clear(); state.ticketRowsOpen.clear();
     state.historyTickets = []; state.historyBefore = 0; state.operatorBefore = 0;
-    ['#history-search', '#queue-search'].forEach(selector => { if ($(selector)) $(selector).value = ''; });
+    ['#history-search', '#queue-search', '#history-status'].forEach(selector => { if ($(selector)) $(selector).value = ''; });
     ['#priority-filter', '#department-filter', '#status-filter'].forEach(selector => { if ($(selector)) $(selector).value = ''; });
     ['#ticket-error', '#ticket-progress'].forEach(selector => { if ($(selector)) $(selector).hidden = true; });
     $('#ticket-form')?.removeAttribute('aria-busy');
@@ -909,9 +909,9 @@
     if (!hasSession() || !canTab('employee')) return;
     try {
       const email = $('#email');
-      const cursor = state.historyBefore, query = ($('#history-search')?.value || '').trim(), generation = sessionGeneration;
-      const tickets = await api(`/api/tickets?limit=20&before_id=${cursor}&q=${encodeURIComponent(query)}`);
-      if (cursor !== state.historyBefore || query !== ($('#history-search')?.value || '').trim() || generation !== sessionGeneration) return;
+      const cursor = state.historyBefore, query = ($('#history-search')?.value || '').trim(), status = $('#history-status')?.value || '', generation = sessionGeneration;
+      const tickets = await api(`/api/tickets?limit=20&before_id=${cursor}&q=${encodeURIComponent(query)}&queue_status=${encodeURIComponent(status)}`);
+      if (cursor !== state.historyBefore || query !== ($('#history-search')?.value || '').trim() || status !== ($('#history-status')?.value || '') || generation !== sessionGeneration) return;
       updateTicketPaging('history', tickets, 20, cursor);
       state.tickets = tickets;
       const value = email ? email.value.trim() : '';
@@ -2258,6 +2258,7 @@
     on($('#status-filter'), 'change', () => {state.queueEpoch++;state.operatorBefore=0;loadOperator(true);});
     on($('#priority-filter'), 'change', renderTickets);
     on($('#queue-search'), 'input', () => {state.queueEpoch++;state.operatorBefore=0;clearTimeout(state.queueSearchTimer);state.queueSearchTimer=setTimeout(()=>loadOperator(true),250);});
+    on($('#history-status'), 'change', () => { state.historyBefore=0; clearTimeout(state.historySearchTimer); loadHistory(); });
     on($('#history-search'), 'input', () => {state.historyBefore=0;clearTimeout(state.historySearchTimer);state.historySearchTimer=setTimeout(loadHistory,250);});
     on($('#knowledge-form'), 'submit', submitKnowledge);
     on($('#refresh-knowledge'), 'click', loadKnowledge);

@@ -956,3 +956,9 @@ body[data-role=employee] #ticket-detail [data-dialogue-form] textarea { min-heig
 #request-create[open] > summary { margin-bottom: 20px; }
 #request-create > .employee-grid { margin-top: 0; }
 html[data-theme=dark] #request-create > summary { color: var(--bg); }
+
+.history-filters { display: grid; grid-template-columns: minmax(0,1fr) minmax(160px,220px); gap: 16px; align-items: end; margin-bottom: 20px; }
+.history-filters label { display: grid; gap: 6px; min-width: 0; font-size: 13px; }
+.history-filters .search-field { margin: 0; }
+.history-filters :is(input,select) { width: 100%; min-width: 0; min-height: 44px; box-sizing: border-box; }
+@media(max-width:600px) { .history-filters { grid-template-columns: minmax(0,1fr); gap: 12px; } }
