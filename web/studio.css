@@ -1290,3 +1290,58 @@ html[data-theme=dark] .channel-status.warning { background: #3b2f16; color: #f7d
 @media (max-width: 850px) {
   .key-create-row > .function-help-label { grid-column: auto; }
 }
+
+/* Portal ticket form submit actions: primary + skip clarifications */
+.ticket-submit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 10px 12px;
+}
+.ticket-submit-actions > .primary-button,
+.ticket-submit-actions > #intake-skip,
+.ticket-submit-actions > .function-help-inline {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.ticket-submit-actions > .primary-button {
+  width: auto;
+}
+.ticket-submit-actions > .function-help-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ticket-submit-actions > .function-help-inline > button:not(.info-trigger) {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+}
+.ticket-submit-actions #intake-skip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  text-align: center;
+  white-space: normal;
+}
+.ticket-submit-actions #intake-skip:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.ticket-submit-actions #intake-skip[hidden],
+.ticket-submit-actions > .function-help-inline[hidden] {
+  display: none !important;
+}
+#ticket-form > #custom-intake {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+@media (max-width: 600px) {
+  .ticket-submit-actions > .primary-button,
+  .ticket-submit-actions > #intake-skip,
+  .ticket-submit-actions > .function-help-inline {
+    flex-basis: 100%;
+  }
+}

@@ -126,7 +126,7 @@
     state.historyTickets = []; state.historyBefore = 0; state.operatorBefore = 0;
     ['#history-search', '#queue-search', '#history-status'].forEach(selector => { if ($(selector)) $(selector).value = ''; });
     ['#priority-filter', '#department-filter', '#status-filter'].forEach(selector => { if ($(selector)) $(selector).value = ''; });
-    ['#ticket-error', '#ticket-progress'].forEach(selector => { if ($(selector)) $(selector).hidden = true; });
+    ['#ticket-error', '#ticket-progress', '#intake-panel', '#intake-skip'].forEach(selector => { if ($(selector)) $(selector).hidden = true; });
     $('#ticket-form')?.removeAttribute('aria-busy');
     $$('#ticket-form button, #intake-fields input').forEach(field => { field.disabled = false; });
     ['#ticket-list', '#history-list', '#metrics', '#audit-list', '#members-list', '#knowledge-list', '#smart-import-results'].forEach(selector => $(selector)?.replaceChildren());
@@ -1006,6 +1006,7 @@
   function resetIntake() {
     intakeEpoch++; intakeMessage = ''; intakeDetails = {};
     const panel = $('#intake-panel'); if (panel) panel.hidden = true;
+    const skip = $('#intake-skip'); if (skip) skip.hidden = true;
     const fields = $('#intake-fields'); if (fields) fields.replaceChildren();
     const label = $('#ticket-form .primary-button span'); if (label) label.textContent = 'Продолжить';
   }
@@ -1024,6 +1025,7 @@
   }
   async function previewIntake(message) {
     if (message !== intakeMessage) { resetIntake(); intakeMessage = message; }
+    if (intakeDetails.skip) return true;
     collectIntake();
     const hasUnanswered = $$('#intake-fields input').some(input => !input.value.trim());
     if ($('#intake-panel')?.hidden === false && hasUnanswered) {
@@ -1035,6 +1037,7 @@
     if (epoch !== intakeEpoch) return false;
     if (plan.ready) return true;
     $('#intake-panel').hidden = false;
+    const skip = $('#intake-skip'); if (skip) skip.hidden = false;
     $('#intake-title').textContent = plan.title;
     // Preserve answers and keyboard focus when another validation pass is needed.
     const keys = new Set($$('#intake-fields input').map(input => input.dataset.intakeKey));
@@ -1096,7 +1099,9 @@
     const email = $('#email');
     const problem = $('#problem');
     const button = $('.primary-button', form);
-    if (!email || !problem || button?.disabled) return;
+    const skipButton = $('#intake-skip', form);
+    const skipClarifications = event.submitter?.id === 'intake-skip' || Boolean(event.skipClarifications);
+    if (!email || !problem || button?.disabled || skipButton?.disabled) return;
     if (!problem.value.trim()) { toast('Опишите проблему перед отправкой.'); problem.focus(); return; }
     const errorBox = $('#ticket-error');
     if (errorBox) errorBox.hidden = true;
@@ -1104,21 +1109,31 @@
     const submissionUser = state.user?.id;
     const submissionRole = state.user?.role;
     const isCurrentSubmission = () => submissionSession === sessionGeneration && state.user?.id === submissionUser && state.user?.role === submissionRole;
-    const controls = [...(form.querySelectorAll?.('#intake-fields input') || [])];
+    const controls = [...(form.querySelectorAll?.('#intake-fields input, #intake-skip') || [])];
     controls.forEach(field => { field.disabled = true; });
+    if (skipButton) skipButton.disabled = true;
     const progress = $('#ticket-progress');
-    if (progress) { progress.textContent = 'Проверяем, хватает ли сведений для обращения…'; progress.hidden = false; }
+    if (progress) {
+      progress.textContent = skipClarifications ? 'Сохраняем обращение и проверяем базу регламентов…' : 'Проверяем, хватает ли сведений для обращения…';
+      progress.hidden = false;
+    }
     form.setAttribute('aria-busy', 'true');
     if (button) {
       button.disabled = true;
       const label = $('span', button);
-      if (label) label.textContent = 'Проверяем обращение…';
+      if (label) label.textContent = skipClarifications ? 'Отправляем обращение…' : 'Проверяем обращение…';
     }
     const submittedProblem = problem.value;
     try {
-      if (!await previewIntake(submittedProblem.trim()) || problem.value !== submittedProblem || !isCurrentSubmission()) return;
+      let submitDetails = intakeDetails;
+      if (skipClarifications) {
+        submitDetails = { skip: true };
+      } else {
+        if (!await previewIntake(submittedProblem.trim()) || problem.value !== submittedProblem || !isCurrentSubmission()) return;
+        submitDetails = intakeDetails;
+      }
       if (progress) progress.textContent = 'Сохраняем обращение и проверяем базу регламентов…';
-      const request = prepareTicketRequest(email.value, submittedProblem, intakeDetails,typeof window!=='undefined'?({...await window.FlowOpsIntakeFields?.payload(),...await window.FlowOpsOperations?.intakeContext()}):{});
+      const request = prepareTicketRequest(email.value, submittedProblem, submitDetails,typeof window!=='undefined'?({...await window.FlowOpsIntakeFields?.payload(),...await window.FlowOpsOperations?.intakeContext()}):{});
       if (!isCurrentSubmission()) return;
       const ticket = await api('/api/tickets', {
         method: 'POST', headers: { 'Idempotency-Key': request.key }, body: request.body
@@ -1139,6 +1154,7 @@
     } finally {
       if (!isCurrentSubmission()) return;
       controls.forEach(field => { field.disabled = false; });
+      if (skipButton) skipButton.disabled = false;
       form.removeAttribute('aria-busy');
       if (progress) progress.hidden = true;
       if (button) {
@@ -1147,6 +1163,15 @@
         if (label) label.textContent = $('#intake-panel')?.hidden ? 'Продолжить' : 'Отправить обращение';
       }
     }
+  }
+
+  function submitTicketWithoutClarifications() {
+    const form = $('#ticket-form');
+    const primary = $('.primary-button', form);
+    const skip = $('#intake-skip', form);
+    if (!form || primary?.disabled || skip?.disabled) return;
+    if (typeof form.reportValidity === 'function' && !form.reportValidity()) return;
+    return submitTicket({ preventDefault() {}, currentTarget: form, submitter: skip, skipClarifications: true });
   }
 
   async function loadOperator(forceRender = false) {
@@ -2335,6 +2360,7 @@
 
     on($('#problem'), 'input', resetIntake);
     on($('#ticket-form'), 'submit', submitTicket);
+    on($('#intake-skip'), 'click', submitTicketWithoutClarifications);
     on($('#email'), 'change', loadHistory);
     on($('#refresh-history'), 'click', () => { state.historyBefore = 0; loadHistory(); });
     on($('#refresh-queue'), 'click', () => { state.operatorBefore = 0; loadOperator(); });

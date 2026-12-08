@@ -51,3 +51,37 @@ func TestUniversityContextPersistsAndRetriesDoNotDuplicate(t *testing.T) {
 		t.Fatal("context, identity or idempotency lost")
 	}
 }
+
+func TestSkipClarificationsCreatesTicketWithoutReasking(t *testing.T) {
+	db := replyTestDB(t)
+	base, _ := knowledge.Load(t.TempDir())
+	h := NewTicketsHandler(db, slog.New(slog.NewTextHandler(io.Discard, nil)), analyzer.New(base))
+	calls := 0
+	h.structuredGenerator = func(_ context.Context, _, _ string) (string, bool, error) {
+		calls++
+		return `{"ready":false,"fields":[{"label":"Где нужна помощь?","hint":""}]}`, true, nil
+	}
+	ctx := security.WithPrincipal(context.Background(), security.Principal{ID: "employee-2", TenantID: "default", Role: "employee", Email: "skip@example.org"})
+	body := `{"raw_text":"Не работает проектор","category":"equipment","intake":{"skip":true}}`
+	r := httptest.NewRequest("POST", "/api/tickets", strings.NewReader(body))
+	r.Header.Set("Idempotency-Key", "skip-clarifications-test")
+	r = r.WithContext(ctx)
+	w := httptest.NewRecorder()
+	h.Create(w, r)
+	if w.Code != 201 {
+		t.Fatalf("skip create failed %d: %s", w.Code, w.Body.String())
+	}
+	if calls != 0 {
+		t.Fatalf("expected structuredGenerator not to run when skip=true, got %d calls", calls)
+	}
+	var text, category string
+	if err := db.QueryRow(ctx, `SELECT raw_text, category FROM tickets WHERE requester_id=$1`, "employee-2").Scan(&text, &category); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(text, "Не работает проектор") || !strings.Contains(text, "Уточнения пропущены:") {
+		t.Fatalf("unexpected stored raw_text: %q", text)
+	}
+	if category != "equipment" {
+		t.Fatalf("expected category equipment, got %q", category)
+	}
+}
