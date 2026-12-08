@@ -962,3 +962,16 @@ html[data-theme=dark] #request-create > summary { color: var(--bg); }
 .history-filters .search-field { margin: 0; }
 .history-filters :is(input,select) { width: 100%; min-width: 0; min-height: 44px; box-sizing: border-box; }
 @media(max-width:600px) { .history-filters { grid-template-columns: minmax(0,1fr); gap: 12px; } }
+
+.view .reply-input-wrap .attachment-clip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  color: var(--blue-dark);
+}
+.view .attachment-clip svg { display: block; width: 22px; height: 22px; flex-shrink: 0; pointer-events: none; }

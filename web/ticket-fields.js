@@ -33,7 +33,7 @@
   widget.className='ticket-attachments';
   widget.dataset.ticketId=String(ticketId);
   if(closed)widget.hidden=true;
-  widget.innerHTML=`<div class="attachment-toolbar"><button type="button" class="attachment-clip secondary-button" aria-label="Прикрепить файл" title="Прикрепить PDF, PNG, JPEG или текст до 5 МБ" ${closed?'hidden':''}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m8 12 7-7a4 4 0 0 1 6 6L10 22a6 6 0 0 1-8-8L13 3a2 2 0 0 1 3 3L5 17" transform="translate(1 -1) scale(.9)"/></svg></button><span class="field-help">${closed?'Вложения':'PDF, PNG, JPEG или текст · до 5 МБ'}</span></div><input data-upload type="file" accept="application/pdf,image/png,image/jpeg,text/plain" hidden><ul data-files hidden></ul><p data-status role="status"></p>`;
+  widget.innerHTML=`<div class="attachment-toolbar"><button type="button" class="attachment-clip secondary-button" aria-label="Прикрепить файл" title="Прикрепить PDF, PNG, JPEG или текст до 5 МБ" ${closed?'hidden':''}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l10-10a4 4 0 0 1 5.66 5.66l-10 10a2 2 0 0 1-2.83-2.83l9.19-9.19"/></svg></button><span class="field-help">${closed?'Вложения':'PDF, PNG, JPEG или текст · до 5 МБ'}</span></div><input data-upload type="file" accept="application/pdf,image/png,image/jpeg,text/plain" hidden><ul data-files hidden></ul><p data-status role="status"></p>`;
 
   if(composer&&!closed){
    const send=composer.querySelector('[data-action="reply"],button[type="submit"]');
