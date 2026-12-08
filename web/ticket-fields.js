@@ -204,7 +204,7 @@
     });
    }
 
-   root.hidden=!fields.length&&!metaHTML&&!hasAsset;
+   root.hidden=!isOperator||(!fields.length&&!metaHTML&&!hasAsset);
    form.innerHTML=fields.map(f=>{const value=data.values?.[f.id];let control;
     if(f.type==='member'||f.type==='unit'){const entries=f.type==='member'?members:units;control=`<select><option value="">Не выбрано</option>${entries.map(item=>`<option value="${esc(item.id)}" ${value===item.id?'selected':''}>${esc(item.name)}</option>`).join('')}${value&&!entries.some(item=>item.id===value)?`<option value="${esc(value)}" selected>Сохранённая ссылка</option>`:''}</select>`;}
     else if(f.type==='boolean')control=`<input type="checkbox" ${value===true?'checked':''}>`;
