@@ -10,7 +10,14 @@
     return copy.textContent.replace(/\s+/g, ' ').trim().replace(/\s*\*$/, '');
   }
   function eligible(target) {
-    return !target.closest('nav, [data-settings-section="evaluation"], .info-popover, .function-help, .evaluation-help, .heading-with-info, [role="dialog"], .reply-form, .ticket-row, .history-row');
+    if (target.dataset?.functionHelp === 'true') return false;
+    if (target.closest('nav, [data-settings-section="evaluation"], .info-popover, .function-help, .evaluation-help, .heading-with-info, [role="dialog"], .reply-form, .ticket-row, .history-row')) {
+      return false;
+    }
+    if (target.tagName === 'LABEL' && target.closest('.pilot-calc-top')?.querySelector('.info-trigger')) {
+      return false;
+    }
+    return true;
   }
   function decorate(root) {
     if (!root?.querySelectorAll) return;
@@ -22,8 +29,10 @@
       const title = titleOf(target);
       const description = catalog.lookup({id: field?.id || (field?.dataset.ai ? `governance-ai-${field.dataset.ai}` : target.id), form: field?.form?.id || target.closest('form')?.id, name: field?.name || field?.dataset.prop || field?.dataset.node || field?.dataset.meta, scope: field?.closest('#governance-fields, #governance-routes, #governance-sla, #governance-escalations')?.id, title});
       if (!description || !title) continue;
+      const isFieldLabel = target.tagName === 'LABEL' && field && target.contains(field);
+      const isStandaloneLabel = target.tagName === 'LABEL' && !isFieldLabel;
       const wrapper = document.createElement('span');
-      wrapper.className = 'function-help' + (target.tagName === 'LABEL' && field && target.contains(field) ? ' function-help-field' : ' function-help-inline');
+      wrapper.className = 'function-help' + (isFieldLabel ? ' function-help-field' : isStandaloneLabel ? ' function-help-inline function-help-label' : ' function-help-inline');
       wrapper.hidden = target.hidden;
       const button = document.createElement('button');
       button.type = 'button';
@@ -47,7 +56,7 @@
         target.before(wrapper);
         wrapper.append(target, button, popover);
       }
-      if (target.tagName === 'LABEL' && field && target.contains(field)) {
+      if (isFieldLabel) {
         const check = ['checkbox', 'radio'].includes(field.type);
         wrapper.classList.toggle('function-help-check', check);
         if (!check) {
@@ -57,9 +66,11 @@
           if (caption.childNodes.length) target.prepend(caption);
         }
       }
+      if (target.dataset) target.dataset.functionHelp = 'true';
       owned.set(target, wrapper);
     }
   }
+  window.FlowOpsFunctionHelp = { decorate };
   function init() {
     const roots = [...document.querySelectorAll('main.shell, #user-settings')];
     roots.forEach(decorate);
