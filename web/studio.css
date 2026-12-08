@@ -977,5 +977,5 @@ html[data-theme=dark] #request-create > summary { color: var(--bg); }
 .view .attachment-clip svg { display: block; width: 22px; height: 22px; flex-shrink: 0; pointer-events: none; }
 
 .pilot-volume-entry { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
-.pilot-volume-entry #pilot-volume-value { width: 140px; min-height: 44px; margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.pilot-volume-entry #pilot-volume-value { width: calc(5ch + 44px); min-height: 44px; margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 @media(max-width:600px) { .pilot-calc-control > label { flex-wrap: wrap; gap: 10px; } }
