@@ -940,3 +940,7 @@ body[data-role=employee] #ticket-detail [data-dialogue-form] textarea { min-heig
   margin-inline-start: auto;
   padding-inline: 20px;
 }
+
+#employee-dialogue [data-dialogue-form] { display: flex; flex-direction: column; }
+#employee-dialogue [data-dialogue-form] > button[type=submit] { order: 1; align-self: flex-end; margin-top: 8px; }
+#employee-dialogue [data-dialogue-form] > :is(.field-help,.ticket-attachments) { order: 2; }
