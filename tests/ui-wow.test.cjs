@@ -269,7 +269,7 @@ test('1C Ticket Context card renders only when configured and found, and escapes
 test('pilot volume numeric input and slider stay synchronized for custom whole values', () => {
  const {api,get}=wowHarness();
  api.updatePilotCalculator({metrics:{deflection:{value:40}}});
- const input=get('#pilot-volume-value'),slider=get('#pilot-volume-slider');
+ const input=get('#pilot-volume-input'),slider=get('#pilot-volume-slider');
  input.validity={valid:true};input.value='12345';
  input.listeners.input[0]();
  assert.equal(slider.value,'12345');
