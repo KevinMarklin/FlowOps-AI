@@ -8,11 +8,14 @@
   const key = () => `message-${crypto.randomUUID()}`;
 
   function splitEmployeeMessage(raw, operator = true) {
-    let text = String(raw ?? '').replace(/\r\n/g, '\n');
-    if (!operator) text = text.replace(/(^|\n)[ \t]*Уточнения заявителя:[ \t]*(?:\n|$)/gi, '$1');
-    const match = text.match(/\n*(Уточнения пропущены:\s*[^\n]*)\s*$/i);
-    if (!match) return { text, skippedNote: '' };
-    return { text: text.slice(0, match.index).replace(/\n+$/, ''), skippedNote: match[1].trim() };
+    const text = String(raw ?? '').replace(/\r\n/g, '\n');
+    const note = text.match(/\n*(Уточнения пропущены:\s*[^\n]*)\s*$/i);
+    const body = note ? text.slice(0, note.index).replace(/\n+$/, '') : text;
+    if (!operator) {
+      const heading = body.search(/(^|\n)[ \t]*Уточнения заявителя:/i);
+      return { text: heading < 0 ? body : body.slice(0, heading).trimEnd(), skippedNote: '' };
+    }
+    return { text: body, skippedNote: note ? note[1].trim() : '' };
   }
 
   function replyRequest(id, body) {
