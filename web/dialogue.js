@@ -7,8 +7,9 @@
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const key = () => `message-${crypto.randomUUID()}`;
 
-  function splitEmployeeMessage(raw) {
-    const text = String(raw ?? '').replace(/\r\n/g, '\n');
+  function splitEmployeeMessage(raw, operator = true) {
+    let text = String(raw ?? '').replace(/\r\n/g, '\n');
+    if (!operator) text = text.replace(/(^|\n)[ \t]*Уточнения заявителя:[ \t]*(?:\n|$)/gi, '$1');
     const match = text.match(/\n*(Уточнения пропущены:\s*[^\n]*)\s*$/i);
     if (!match) return { text, skippedNote: '' };
     return { text: text.slice(0, match.index).replace(/\n+$/, ''), skippedNote: match[1].trim() };
@@ -123,7 +124,7 @@
       if(!row){
         row=document.createElement('article');row.dataset.messageId=message.id;row.className=`dialogue-message dialogue-${message.role}`;
         const role={employee:'Сотрудник',assistant:'Помощник · ответ по регламенту',operator:'Специалист',system:'Статус'}[message.role]||'Сообщение';
-        const parts=message.role==='employee'?splitEmployeeMessage(message.body):{text:message.body,skippedNote:''};
+        const parts=message.role==='employee'?splitEmployeeMessage(message.body, view.operator):{text:message.body,skippedNote:''};
         const body=message.role==='assistant'?api().regulation(parts.text):escape(parts.text);
         row.innerHTML=`<header><strong>${role}</strong><time datetime="${escape(message.created_at)}">${escape(new Date(message.created_at).toLocaleString('ru-RU'))}</time></header><div class="dialogue-body">${body}</div>${parts.skippedNote?`<p class="dialogue-system-note" role="note">${escape(parts.skippedNote)}</p>`:''}`;
         if(!view.operator&&api().canRate()&&['assistant','operator'].includes(message.role)){
