@@ -491,10 +491,13 @@
     result.hidden = false;
     result.textContent = 'Создаём рабочее пространство…';
     try {
+      const payload = { name, organization_type: $('#workspace-type').value };
+      const provisioningKey = $('#workspace-provisioning-key')?.value.trim() || '';
+      if (provisioningKey) payload.provisioning_key = provisioningKey;
       const response = await fetch('/api/v1/workspaces', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, organization_type: $('#workspace-type').value })
+        body: JSON.stringify(payload)
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {

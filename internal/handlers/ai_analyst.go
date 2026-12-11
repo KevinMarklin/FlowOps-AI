@@ -64,6 +64,14 @@ func (h *TicketsHandler) AIAnalyst(w http.ResponseWriter, r *http.Request) {
 	if _, ok := analyticsPrincipal(w, r); !ok {
 		return
 	}
+	if err := security.CheckWorkspaceActive(r.Context(), h.db, security.TenantID(r.Context())); err != nil {
+		if errors.Is(err, security.ErrWorkspaceSuspended) {
+			writeWorkspaceSuspended(w, "Организация временно приостановлена: вызовы Yandex AI заблокированы.")
+			return
+		}
+		writeError(w, 503, "Не удалось проверить статус организации")
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	var input struct {
 		Question string `json:"question"`
@@ -104,6 +112,10 @@ func (h *TicketsHandler) AIAnalyst(w http.ResponseWriter, r *http.Request) {
 	raw, _ := json.Marshal(map[string]any{"question": input.Question, "today": time.Now().In(loc).Format("2006-01-02"), "default_from": defaults.From.In(loc).Format("2006-01-02"), "default_to": defaults.To.In(loc).AddDate(0, 0, -1).Format("2006-01-02"), "departments": catalog.Departments, "metric_catalog": analystMetricNames})
 	answer, used, err := h.callStructured(ctx, analystPlanPrompt, string(raw))
 	if err != nil || !used {
+		if errors.Is(err, security.ErrWorkspaceSuspended) {
+			writeWorkspaceSuspended(w, "Организация временно приостановлена: вызовы Yandex AI заблокированы.")
+			return
+		}
 		writeError(w, 503, "AI Analyst недоступен, запрещён политикой или лимит исчерпан")
 		return
 	}

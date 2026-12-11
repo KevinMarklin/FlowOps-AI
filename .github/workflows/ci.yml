@@ -45,7 +45,7 @@ jobs:
         run: go vet ./...
 
       - name: Build all binaries
-        run: go build ./cmd/server ./cmd/evaluate ./cmd/seed-demo ./cmd/mock-1c
+        run: go build ./cmd/server ./cmd/evaluate ./cmd/seed-demo ./cmd/mock-1c ./cmd/platform-admin
 
       - name: Run offline AI acceptance evaluation
         run: go run ./cmd/evaluate -out "${{ runner.temp }}/ai-evaluation.json"

@@ -154,6 +154,10 @@ func (h *TicketsHandler) Messages(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ticket_id": id, "status": t.Status, "messages": t.Messages, "ticket": ticketView, "can_reply": !dialogueClosed(t.Status), "has_older": len(t.Messages) == 100})
 		return
 	}
+	if err := security.CheckWorkspaceActive(ctx, h.db, security.TenantID(ctx)); err != nil {
+		writeDialogueError(w, err)
+		return
+	}
 	var input struct {
 		Body string `json:"body"`
 		Key  string `json:"client_message_id"`
@@ -188,6 +192,8 @@ func decodeDialogue(w http.ResponseWriter, r *http.Request, value any) bool {
 
 func writeDialogueError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, security.ErrWorkspaceSuspended):
+		writeWorkspaceSuspended(w, "Организация временно приостановлена: отправка сообщений отключена.")
 	case incompleteTicketForm(err):
 		writeError(w, 409, "Заполните обязательные поля и вложения перед закрытием")
 	case errors.Is(err, pgx.ErrNoRows):

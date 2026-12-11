@@ -23,7 +23,10 @@ var channelSecretKeys = map[string]bool{
 }
 
 func channelCipher() (cipher.AEAD, error) {
-	rawKey := strings.TrimSpace(os.Getenv("FLOWOPS_SECRET_KEY"))
+	rawKey := strings.TrimSpace(os.Getenv("FLOWOPS_MASTER_SECRET_KEY"))
+	if rawKey == "" {
+		rawKey = strings.TrimSpace(os.Getenv("FLOWOPS_SECRET_KEY"))
+	}
 	if rawKey == "" {
 		rawKey = strings.TrimSpace(os.Getenv("FLOWOPS_1C_SECRET_KEY"))
 	}

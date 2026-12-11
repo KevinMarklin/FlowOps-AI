@@ -183,6 +183,14 @@ func (h *TicketsHandler) analyzerBase(ctx context.Context) (*knowledge.Base, err
 func (h *TicketsHandler) Create(w http.ResponseWriter, r *http.Request) {
 	// The router supplies tenant context for operator sessions; direct legacy
 	// handler calls continue to default to the compatible default workspace.
+	if err := security.CheckWorkspaceActive(r.Context(), h.db, security.TenantID(r.Context())); err != nil {
+		if errors.Is(err, security.ErrWorkspaceSuspended) {
+			writeWorkspaceSuspended(w, "Организация временно приостановлена: приём новых заявок отключён.")
+			return
+		}
+		writeError(w, http.StatusServiceUnavailable, "Не удалось проверить статус организации")
+		return
+	}
 	var request models.CreateTicketRequest
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<20))
 	decoder.DisallowUnknownFields()
@@ -414,6 +422,9 @@ func (h *TicketsHandler) Ingest(w http.ResponseWriter, r *http.Request) {
 
 // IngestMessage is shared by the public Ingest endpoint and background channel workers.
 func (h *TicketsHandler) IngestMessage(ctx context.Context, request models.IngestRequest) (channels.IngestResult, error) {
+	if err := security.CheckWorkspaceActive(ctx, h.db, security.TenantID(ctx)); err != nil {
+		return channels.IngestResult{}, err
+	}
 	request.Channel = strings.ToLower(strings.TrimSpace(request.Channel))
 	botTenant := ""
 	if request.Channel == "bot" && security.BotSenderChannel(request.Sender) != "" {
@@ -421,6 +432,9 @@ func (h *TicketsHandler) IngestMessage(ctx context.Context, request models.Inges
 		var err error
 		ctx, err = security.BotContext(ctx, h.db, request.Sender)
 		if err != nil {
+			return channels.IngestResult{}, err
+		}
+		if err = security.CheckWorkspaceActive(ctx, h.db, security.TenantID(ctx)); err != nil {
 			return channels.IngestResult{}, err
 		}
 	}
@@ -1249,6 +1263,16 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 
 func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"error": message})
+}
+
+func writeWorkspaceSuspended(w http.ResponseWriter, message string) {
+	if strings.TrimSpace(message) == "" {
+		message = "Организация временно приостановлена. Обратитесь к администратору платформы."
+	}
+	writeJSON(w, http.StatusForbidden, map[string]string{
+		"code":  "workspace_suspended",
+		"error": message,
+	})
 }
 
 func incompleteTicketForm(err error) bool {

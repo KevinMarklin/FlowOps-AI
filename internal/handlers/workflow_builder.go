@@ -32,6 +32,14 @@ func (h *TicketsHandler) WorkflowDraft(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 403, "Черновики процессов доступны администратору")
 		return
 	}
+	if err := security.CheckWorkspaceActive(r.Context(), h.db, security.TenantID(r.Context())); err != nil {
+		if errors.Is(err, security.ErrWorkspaceSuspended) {
+			writeWorkspaceSuspended(w, "Организация временно приостановлена: вызовы Yandex AI заблокированы.")
+			return
+		}
+		writeError(w, 503, "Не удалось проверить статус организации")
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	var input struct {
 		Description string `json:"description"`
@@ -64,6 +72,10 @@ func (h *TicketsHandler) WorkflowDraft(w http.ResponseWriter, r *http.Request) {
 	raw, _ := json.Marshal(map[string]any{"description": input.Description, "departments": departments})
 	answer, used, err := h.callStructured(ctx, workflowBuilderPrompt, string(raw))
 	if err != nil || !used {
+		if errors.Is(err, security.ErrWorkspaceSuspended) {
+			writeWorkspaceSuspended(w, "Организация временно приостановлена: вызовы Yandex AI заблокированы.")
+			return
+		}
 		if h.logger != nil && err != nil {
 			h.logger.Warn("workflow draft generation failed", "error", security.SafeLogError(err))
 		}

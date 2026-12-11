@@ -60,6 +60,7 @@ services:
         condition: service_completed_successfully
     environment:
       FLOWOPS_DEMO_MODE: "true"
+      FLOWOPS_ALLOW_OPEN_WORKSPACE_SIGNUP: "true"
       FLOWOPS_1C_ALLOWED_URLS: ${FLOWOPS_1C_ALLOWED_URLS:-http://mock-1c:8085/odata/standard.odata}
       # Demo-only 32-byte Base64 AES-256-GCM key (not for production).
       FLOWOPS_1C_SECRET_KEY: ${FLOWOPS_1C_SECRET_KEY:-Zmxvd29wcy1kZW1vLTFjLXNlY3JldC1rZXktMzJiISE=}

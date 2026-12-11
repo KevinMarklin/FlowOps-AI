@@ -227,6 +227,8 @@ func (g *creationGate) finish(ctx context.Context, id int) error {
 
 func writeCreationError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, security.ErrWorkspaceSuspended):
+		writeWorkspaceSuspended(w, "Организация временно приостановлена: приём новых заявок отключён.")
 	case errors.Is(err, errRequestKey):
 		writeError(w, 400, "Некорректный ключ повторной отправки")
 	case errors.Is(err, errRequestConflict):

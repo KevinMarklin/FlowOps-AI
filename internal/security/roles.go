@@ -66,6 +66,9 @@ func LookupPrincipal(ctx context.Context, db *pgxpool.Pool, token string) (Princ
 
 // AllowRequest is deny-by-default. UI navigation never grants access.
 func AllowRequest(role, method, path string) bool {
+	if path == "/platform-admin" || strings.HasPrefix(path, "/platform-admin/") {
+		return false
+	}
 	if path == "/api/tickets/reset" {
 		return false
 	}

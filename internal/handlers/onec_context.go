@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"flowops-ai/internal/cryptobox"
 	"flowops-ai/internal/onec"
 	"flowops-ai/internal/security"
 	"github.com/jackc/pgx/v5"
@@ -79,7 +80,7 @@ WHERE t.tenant_id=$1 AND t.id=$2 AND flowops_ticket_visible(t.tenant_id,$3,t.dep
 	secret := ""
 	if encrypted != "" {
 		var openErr error
-		secret, openErr = onec.Open(os.Getenv("FLOWOPS_1C_SECRET_KEY"), p.TenantID, encrypted)
+		secret, openErr = onec.Open(cryptobox.MasterKeyFromEnv(), p.TenantID, encrypted)
 		if openErr != nil {
 			writeJSON(w, http.StatusOK, map[string]any{"configured": true, "found": false})
 			return

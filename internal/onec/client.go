@@ -3,13 +3,10 @@ package onec
 
 import (
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
+	"flowops-ai/internal/cryptobox"
 	"fmt"
 	"io"
 	"net/http"
@@ -60,41 +57,11 @@ func (c Config) Validate(allowed string) error {
 }
 
 func Seal(key, tenant, secret string) (string, error) {
-	a, err := box(key)
-	if err != nil {
-		return "", err
-	}
-	nonce := make([]byte, a.NonceSize())
-	if _, err = rand.Read(nonce); err != nil {
-		return "", err
-	}
-	return base64.StdEncoding.EncodeToString(a.Seal(nonce, nonce, []byte(secret), []byte(tenant))), nil
+	return cryptobox.Seal(key, tenant, secret)
 }
+
 func Open(key, tenant, sealed string) (string, error) {
-	a, err := box(key)
-	if err != nil {
-		return "", err
-	}
-	raw, err := base64.StdEncoding.DecodeString(sealed)
-	if err != nil || len(raw) < a.NonceSize() {
-		return "", errors.New("Не удалось прочитать секрет 1С")
-	}
-	plain, err := a.Open(nil, raw[:a.NonceSize()], raw[a.NonceSize():], []byte(tenant))
-	if err != nil {
-		return "", errors.New("Не удалось расшифровать секрет 1С")
-	}
-	return string(plain), nil
-}
-func box(key string) (cipher.AEAD, error) {
-	raw, err := base64.StdEncoding.DecodeString(key)
-	if err != nil || len(raw) != 32 {
-		return nil, errors.New("Настройте FLOWOPS_1C_SECRET_KEY: 32 случайных байта в Base64")
-	}
-	block, err := aes.NewCipher(raw)
-	if err != nil {
-		return nil, err
-	}
-	return cipher.NewGCM(block)
+	return cryptobox.Open(key, tenant, sealed)
 }
 
 func (c Config) Get(ctx context.Context, allowed, secret, resource string, skip, limit int) ([]byte, error) {

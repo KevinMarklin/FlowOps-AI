@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
+	"flowops-ai/internal/cryptobox"
 	"flowops-ai/internal/onec"
 	"flowops-ai/internal/security"
 	"github.com/jackc/pgx/v5"
@@ -46,7 +47,7 @@ func (h *IntegrationsHandler) OneC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	allowed := os.Getenv("FLOWOPS_1C_ALLOWED_URLS")
-	key := os.Getenv("FLOWOPS_1C_SECRET_KEY")
+	key := cryptobox.MasterKeyFromEnv()
 	if r.Method == "PUT" {
 		var input struct {
 			onec.Config

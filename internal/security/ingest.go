@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -189,6 +190,17 @@ func ProtectIngestWithKeys(next http.Handler, token string, db *pgxpool.Pool) ht
 		}
 		if !authorized {
 			ingestUnauthorized(w)
+			return
+		}
+		if wsErr := CheckWorkspaceActive(r.Context(), db, tenantID); wsErr != nil {
+			if errors.Is(wsErr, ErrWorkspaceSuspended) {
+				if widgetKey {
+					w.Header().Set("Access-Control-Allow-Origin", r.Header.Get("Origin"))
+				}
+				writeSuspendedError(w, "Организация временно приостановлена: приём новых заявок отключён.")
+				return
+			}
+			ingestError(w, http.StatusServiceUnavailable, "Integration credential store unavailable")
 			return
 		}
 		ip := clientIP(r)

@@ -124,6 +124,14 @@ LIMIT 1`, email).Scan(&p.ID, &p.TenantID, &p.Name, &p.Email, &p.Role, &passwordH
 		ingestError(w, http.StatusServiceUnavailable, "Сервис входа недоступен")
 		return
 	}
+	if wsErr := CheckWorkspaceActive(r.Context(), h.db, p.TenantID); wsErr != nil {
+		if errors.Is(wsErr, ErrWorkspaceSuspended) {
+			writeSuspendedError(w, "")
+			return
+		}
+		ingestError(w, http.StatusServiceUnavailable, "Сервис входа недоступен")
+		return
+	}
 	secrets, err := newSessionSecrets()
 	if err != nil {
 		ingestError(w, http.StatusInternalServerError, "Не удалось открыть сеанс")

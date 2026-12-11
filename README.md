@@ -136,7 +136,12 @@ FLOWOPS_AI_ALLOW_SENSITIVE=false
 | `MAX_BOT_TOKEN` / `MAX_API_URL` / `MAX_INSECURE_TLS` | Настройки бота MAX (проверка TLS включена по умолчанию) |
 | `MAIL_IMAP_HOST` / `MAIL_SMTP_HOST` / `MAIL_USER` / `MAIL_PASSWORD` | Интеграция с электронной почтой (IMAP/SMTP) |
 | `FLOWOPS_1C_ALLOWED_URLS` | Точные базовые URL разрешённых сервисов 1С OData/HTTP |
-| `FLOWOPS_1C_SECRET_KEY` | 32 случайных байта Base64 для AES-256-GCM шифрования пароля/токена 1С |
+| `FLOWOPS_MASTER_SECRET_KEY` | Единый ключ (32 случайных байта Base64) для AES-256-GCM шифрования TOTP-секретов суперадмина, учётных данных 1С и секретов каналов |
+| `FLOWOPS_1C_SECRET_KEY` | Обратно-совместимый fallback-ключ AES-256-GCM, если `FLOWOPS_MASTER_SECRET_KEY` не задан |
+| `FLOWOPS_ALLOW_OPEN_WORKSPACE_SIGNUP` | `false` в продакшне — регистрация организации требует одноразовый `provisioning_key`; `true` в демо-стенде |
+| `FLOWOPS_SUPERADMIN_ENABLED` | Включает изолированный контур `/platform-admin/api/...` (по умолчанию `false`) |
+| `FLOWOPS_SUPERADMIN_ALLOW_CIDRS` | Разрешённые IPv4/IPv6 CIDR для суперадминки (по умолчанию `127.0.0.1/32,::1/128`, для прода — подсеть WireGuard/Tailscale) |
+| `FLOWOPS_SUPERADMIN_BIND_ADDR` | Опциональный выделенный адрес/порт (например, `10.100.0.1:8090`) только для суперадминки; основной порт отвечает `404` |
 
 Для внешнего клиента выпускайте отдельный ingest-ключ в интерфейсе. Поле текста входящего сообщения — `message`:
 

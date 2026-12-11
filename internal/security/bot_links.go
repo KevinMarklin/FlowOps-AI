@@ -75,6 +75,9 @@ func BotContext(ctx context.Context, db *pgxpool.Pool, sender string) (context.C
 	if !active || p.Role != "employee" || current != linked {
 		return ctx, errors.New("bot account link disabled")
 	}
+	if wsErr := CheckWorkspaceActive(ctx, db, p.TenantID); wsErr != nil {
+		return ctx, wsErr
+	}
 	return WithPrincipal(ctx, p), nil
 }
 
@@ -230,6 +233,9 @@ func LinkBotAccount(ctx context.Context, db *pgxpool.Pool, sender, code string) 
 	botTenant := TenantID(ctx)
 	if !active || role != "employee" || (botTenant != "default" && botTenant != tenant) {
 		return ErrBotLinkWorkspace
+	}
+	if wsErr := CheckWorkspaceActive(ctx, db, tenant); wsErr != nil {
+		return wsErr
 	}
 	// A fresh authenticated code may refresh this exact binding, including a
 	// revoked auth_version. It must never replace a different member or sender.

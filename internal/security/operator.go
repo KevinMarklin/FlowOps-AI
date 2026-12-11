@@ -81,6 +81,14 @@ func ProtectOperatorTenants(next http.Handler, db *pgxpool.Pool) http.Handler {
 						ingestError(w, 403, "Проверка безопасности сеанса не пройдена. Обновите страницу.")
 						return
 					}
+					if wsErr := CheckWorkspaceActive(r.Context(), db, p.TenantID); wsErr != nil {
+						if errors.Is(wsErr, ErrWorkspaceSuspended) {
+							writeSuspendedError(w, "")
+							return
+						}
+						ingestError(w, 503, "Сервис авторизации недоступен")
+						return
+					}
 					if !authorizePrincipal(w, r, db, &p) {
 						return
 					}
@@ -101,6 +109,14 @@ func ProtectOperatorTenants(next http.Handler, db *pgxpool.Pool) http.Handler {
 		hash := sha256.Sum256([]byte(value))
 		p, err := LookupPrincipal(r.Context(), db, value)
 		if err == nil {
+			if wsErr := CheckWorkspaceActive(r.Context(), db, p.TenantID); wsErr != nil {
+				if errors.Is(wsErr, ErrWorkspaceSuspended) {
+					writeSuspendedError(w, "")
+					return
+				}
+				ingestError(w, 503, "Сервис авторизации недоступен")
+				return
+			}
 			if !authorizePrincipal(w, r, db, &p) {
 				return
 			}
@@ -207,6 +223,7 @@ func operatorUnauthorized(w http.ResponseWriter) {
 
 type WorkspaceHandler struct {
 	db             *pgxpool.Pool
+	creationStore  WorkspaceCreationStore
 	activeChannels func(context.Context, string) []string
 	mu             sync.Mutex
 	windows        map[string]workspaceRateWindow
@@ -218,6 +235,12 @@ type workspaceRateWindow struct {
 
 func NewWorkspaceHandler(db *pgxpool.Pool) *WorkspaceHandler {
 	return &WorkspaceHandler{db: db, windows: make(map[string]workspaceRateWindow)}
+}
+
+// WithCreationStore overrides workspace creation persistence (intended for tests).
+func (h *WorkspaceHandler) WithCreationStore(store WorkspaceCreationStore) *WorkspaceHandler {
+	h.creationStore = store
+	return h
 }
 
 func (h *WorkspaceHandler) WithActiveChannels(loader func(context.Context, string) []string) *WorkspaceHandler {
@@ -359,6 +382,7 @@ func (h *WorkspaceHandler) Create(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Name             string `json:"name"`
 		OrganizationType string `json:"organization_type"`
+		ProvisioningKey  string `json:"provisioning_key"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 	decoder.DisallowUnknownFields()
@@ -366,10 +390,22 @@ func (h *WorkspaceHandler) Create(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"valid workspace name is required"}`, http.StatusBadRequest)
 		return
 	}
-	organization, valid := settings.Organization(input.OrganizationType)
-	if !valid {
-		ingestError(w, 400, "Выберите допустимый тип организации")
+	provKey := strings.TrimSpace(input.ProvisioningKey)
+	if provKey == "" && !OpenWorkspaceSignupAllowed() {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		ingestError(w, http.StatusForbidden, ErrProvisioningKeyRequired.Error())
 		return
+	}
+	if len(provKey) > 256 {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		ingestError(w, http.StatusForbidden, ErrProvisioningKeyInvalid.Error())
+		return
+	}
+	if provKey == "" {
+		if _, valid := settings.Organization(input.OrganizationType); !valid {
+			ingestError(w, 400, "Выберите допустимый тип организации")
+			return
+		}
 	}
 	secret := make([]byte, 32)
 	if _, err := randRead(secret); err != nil {
@@ -384,60 +420,47 @@ func (h *WorkspaceHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tenant := "ws_" + hex.EncodeToString(tenantBytes)
-	tx, err := h.db.Begin(r.Context())
+
+	store := h.creationStore
+	if store == nil {
+		store = pgWorkspaceCreationStore{db: h.db}
+	}
+	created, err := store.CreateWorkspace(r.Context(), WorkspaceCreateRequest{
+		TenantID:         tenant,
+		Name:             strings.TrimSpace(input.Name),
+		OrganizationType: input.OrganizationType,
+		TokenPrefix:      token[:11],
+		TokenHash:        hex.EncodeToString(hash[:]),
+		ProvisioningKey:  provKey,
+		ClientIP:         ip,
+	})
 	if err != nil {
-		ingestError(w, 500, "Не удалось создать компанию")
-		return
-	}
-	defer tx.Rollback(r.Context())
-	snapshot, _ := json.Marshal(organization)
-	_, err = tx.Exec(r.Context(), `INSERT INTO workspaces(tenant_id,name,token_prefix,token_hash,organization_type,template_snapshot) VALUES($1,$2,$3,$4,$5,$6)`, tenant, strings.TrimSpace(input.Name), token[:11], hex.EncodeToString(hash[:]), organization.Type, snapshot)
-	if err != nil {
-		http.Error(w, `{"error":"workspace creation failed"}`, 500)
-		return
-	}
-	config, err := json.Marshal(organization.Builder)
-	if err != nil {
-		ingestError(w, 500, "Не удалось подготовить шаблон")
-		return
-	}
-	platformCfg := settings.DefaultPlatformConfig()
-	platformCfg.Name = strings.TrimSpace(input.Name)
-	platformCfg.AI.DailyLimit = 200
-	platformRaw, err := json.Marshal(platformCfg)
-	if err != nil {
-		ingestError(w, 500, "Не удалось подготовить настройки")
-		return
-	}
-	if _, err = tx.Exec(r.Context(), `INSERT INTO app_settings(tenant_id,id,builder_config,widget_greeting,platform_config) VALUES($1,TRUE,$2,$3,$4)`, tenant, config, organization.Builder.StartTemplate, platformRaw); err != nil {
-		http.Error(w, `{"error":"workspace initialization failed"}`, 500)
-		return
-	}
-	if err = os.MkdirAll("knowledge_base", 0700); err != nil {
-		ingestError(w, 500, "Не удалось подготовить базу знаний")
-		return
-	}
-	directory := filepath.Join("knowledge_base", tenant)
-	if err = organization.Seed(directory); err != nil {
-		http.Error(w, `{"error":"workspace initialization failed"}`, 500)
-		return
-	}
-	// Seed refuses existing paths and cleans up its own partial writes.
-	committed := false
-	defer func() {
-		if !committed {
-			_ = os.RemoveAll(directory)
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		switch {
+		case errors.Is(err, ErrProvisioningKeyInvalid), errors.Is(err, ErrProvisioningKeyExpired), errors.Is(err, ErrProvisioningKeyRevoked):
+			ingestError(w, http.StatusForbidden, err.Error())
+		case errors.Is(err, ErrProvisioningKeyUsed):
+			ingestError(w, http.StatusConflict, err.Error())
+		case errors.Is(err, errInvalidOrganizationType):
+			ingestError(w, http.StatusBadRequest, err.Error())
+		default:
+			http.Error(w, `{"error":"workspace creation failed"}`, http.StatusInternalServerError)
 		}
-	}()
-	if err = tx.Commit(r.Context()); err != nil {
-		ingestError(w, 500, "Не удалось сохранить компанию")
 		return
 	}
-	committed = true
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(map[string]any{"tenant_id": tenant, "name": strings.TrimSpace(input.Name), "token": token, "organization": organization, "starter_documents": len(organization.Documents)})
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"tenant_id":         created.TenantID,
+		"name":              created.Name,
+		"token":             token,
+		"organization":      created.Organization,
+		"starter_documents": len(created.Organization.Documents),
+		"status":            created.Status,
+		"pilot_stage":       created.PilotStage,
+		"daily_ai_limit":    created.DailyAILimit,
+	})
 }
 
 var randRead = func(b []byte) (int, error) { return rand.Read(b) }

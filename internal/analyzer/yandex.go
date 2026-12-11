@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flowops-ai/internal/security"
 	"fmt"
 	"net/http"
@@ -45,11 +46,20 @@ func (a *Analyzer) analyzeWithYandex(ctx context.Context, text string, config se
 // GenerateStructured is the shared Yandex-only generation path for Copilot,
 // knowledge drafts and optimization. Callers validate their domain schema.
 func (a *Analyzer) GenerateStructured(ctx context.Context, systemPrompt, userText string) (string, bool, error) {
+	if err := security.CheckWorkspaceActive(ctx, a.policyDB, security.TenantID(ctx)); err != nil {
+		if errors.Is(err, security.ErrWorkspaceSuspended) {
+			return "", false, err
+		}
+		return "", false, nil
+	}
 	masked := security.MaskPII(userText)
 	if !sensitiveModelInputAllowed(userText, masked) || !providerAllowed("yandex") || strings.TrimSpace(os.Getenv("YANDEX_API_KEY")) == "" {
 		return "", false, nil
 	}
 	policy, policyErr := a.aiPolicy(ctx)
+	if errors.Is(policyErr, security.ErrWorkspaceSuspended) {
+		return "", false, policyErr
+	}
 	if policyErr != nil || policy.DenyPersonalData && masked.MaskedCount > 0 {
 		return "", false, nil
 	}
@@ -60,10 +70,19 @@ func (a *Analyzer) GenerateStructured(ctx context.Context, systemPrompt, userTex
 // whose untrusted user portions were already policy-checked and PII-masked by
 // the caller (e.g. JSON envelopes or prompts including trusted KB articles).
 func (a *Analyzer) GenerateStructuredPrechecked(ctx context.Context, systemPrompt, safeUserText string) (string, bool, error) {
+	if err := security.CheckWorkspaceActive(ctx, a.policyDB, security.TenantID(ctx)); err != nil {
+		if errors.Is(err, security.ErrWorkspaceSuspended) {
+			return "", false, err
+		}
+		return "", false, nil
+	}
 	if !providerAllowed("yandex") || strings.TrimSpace(os.Getenv("YANDEX_API_KEY")) == "" {
 		return "", false, nil
 	}
 	if _, policyErr := a.aiPolicy(ctx); policyErr != nil {
+		if errors.Is(policyErr, security.ErrWorkspaceSuspended) {
+			return "", false, policyErr
+		}
 		return "", false, nil
 	}
 	return a.callYandexStructured(ctx, systemPrompt, safeUserText)
@@ -72,6 +91,12 @@ func (a *Analyzer) GenerateStructuredPrechecked(ctx context.Context, systemPromp
 // callYandexStructured executes a governed structured Yandex completion for
 // inputs whose untrusted user portions were already policy-checked and masked.
 func (a *Analyzer) callYandexStructured(ctx context.Context, systemPrompt, safeUserText string) (string, bool, error) {
+	if err := security.CheckWorkspaceActive(ctx, a.policyDB, security.TenantID(ctx)); err != nil {
+		if errors.Is(err, security.ErrWorkspaceSuspended) {
+			return "", false, err
+		}
+		return "", false, nil
+	}
 	if localOnly(ctx) {
 		return "", false, nil
 	}

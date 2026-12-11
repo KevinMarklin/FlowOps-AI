@@ -61,6 +61,14 @@ func (h *TicketsHandler) EvaluationRuns(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, 200, map[string]any{"items": items})
 		return
 	}
+	if err := security.CheckWorkspaceActive(r.Context(), h.db, tenant); err != nil {
+		if errors.Is(err, security.ErrWorkspaceSuspended) {
+			writeWorkspaceSuspended(w, "Организация временно приостановлена: запуск проверок ИИ заблокирован.")
+			return
+		}
+		writeError(w, 503, "Не удалось проверить статус организации")
+		return
+	}
 	var input evaluationRequest
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	decoder.DisallowUnknownFields()

@@ -9,6 +9,9 @@ import (
 
 func (a *Analyzer) WithAIPolicy(db *pgxpool.Pool) *Analyzer { a.policyDB = db; return a }
 func (a *Analyzer) aiPolicy(ctx context.Context) (settings.AIPolicy, error) {
+	if err := security.CheckWorkspaceActive(ctx, a.policyDB, security.TenantID(ctx)); err != nil {
+		return settings.AIPolicy{}, err
+	}
 	if a.policyDB == nil {
 		return settings.AIPolicy{}, nil
 	}

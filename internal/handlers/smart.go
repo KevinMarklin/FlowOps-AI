@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -103,6 +104,10 @@ func (h *SmartHandler) SmartImport(w http.ResponseWriter, r *http.Request) {
 	var rawAnswer string
 	if analyzer.ExternalModelInputAllowed(input.RawText) {
 		articles, usedLLM, rawAnswer, err = h.generateArticlesWithRaw(r.Context(), masked.MaskedText, defaultDept)
+		if errors.Is(err, security.ErrWorkspaceSuspended) {
+			writeWorkspaceSuspended(w, "Организация временно приостановлена: вызовы Yandex AI заблокированы.")
+			return
+		}
 	}
 	source := "yandex"
 	if err != nil && usedLLM {

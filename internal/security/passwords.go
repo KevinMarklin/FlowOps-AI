@@ -214,6 +214,7 @@ func (h *PasswordHandler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 	// A valid invitation is a first-login credential, not a permanent password.
 	activationPending := false
+	activationSuspended := false
 	if valid && len(input.Password) >= 32 && len(input.Password) <= 256 {
 		p, lookupErr := LookupPrincipal(r.Context(), h.db, input.Password)
 		if lookupErr == nil && (p.Owner || p.Email == email) {
@@ -224,7 +225,16 @@ func (h *PasswordHandler) Login(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
-			activationPending = pending && (input.Workspace == "" || input.Workspace == p.TenantID)
+			if pending && (input.Workspace == "" || input.Workspace == p.TenantID) {
+				if wsErr := CheckWorkspaceActive(r.Context(), h.db, p.TenantID); errors.Is(wsErr, ErrWorkspaceSuspended) {
+					activationSuspended = true
+				} else if wsErr != nil {
+					ingestError(w, 503, "Сервис входа недоступен")
+					return
+				} else {
+					activationPending = true
+				}
+			}
 		} else if lookupErr != nil && !errors.Is(lookupErr, pgx.ErrNoRows) {
 			ingestError(w, 503, "Сервис входа недоступен")
 			return
@@ -236,6 +246,10 @@ func (h *PasswordHandler) Login(w http.ResponseWriter, r *http.Request) {
 	defer func() { <-passwordSlots }()
 	if !valid || len(input.Password) > 72 || len(input.Workspace) > 100 {
 		_ = bcrypt.CompareHashAndPassword(dummyPasswordHash, []byte("invalid"))
+		if activationSuspended && len(input.Workspace) <= 100 {
+			writeSuspendedError(w, "")
+			return
+		}
 		if activationPending && len(input.Workspace) <= 100 {
 			roleJSON(w, 409, map[string]any{"activation_required": true, "message": "Код принят. Задайте пароль для входа в сервис."})
 			return
@@ -243,19 +257,19 @@ func (h *PasswordHandler) Login(w http.ResponseWriter, r *http.Request) {
 		ingestError(w, 401, "Неверная почта или пароль, либо доступ отключён")
 		return
 	}
-	rows, err := h.db.Query(r.Context(), `SELECT m.id,m.tenant_id,m.display_name,m.email,m.role,m.password_hash,w.name FROM workspace_members m JOIN workspaces w ON w.tenant_id=m.tenant_id WHERE m.email=$1 AND m.is_active=TRUE AND m.password_hash<>'' AND ($2='' OR m.tenant_id=$2) ORDER BY m.tenant_id LIMIT 9`, email, input.Workspace)
+	rows, err := h.db.Query(r.Context(), `SELECT m.id,m.tenant_id,m.display_name,m.email,m.role,m.password_hash,w.name,w.status FROM workspace_members m JOIN workspaces w ON w.tenant_id=m.tenant_id WHERE m.email=$1 AND m.is_active=TRUE AND m.password_hash<>'' AND ($2='' OR m.tenant_id=$2) ORDER BY m.tenant_id LIMIT 9`, email, input.Workspace)
 	if err != nil {
 		ingestError(w, 503, "Сервис входа недоступен")
 		return
 	}
 	type candidate struct {
-		p          Principal
-		hash, name string
+		p                  Principal
+		hash, name, status string
 	}
 	candidates := []candidate{}
 	for rows.Next() {
 		var c candidate
-		if rows.Scan(&c.p.ID, &c.p.TenantID, &c.p.Name, &c.p.Email, &c.p.Role, &c.hash, &c.name) != nil {
+		if rows.Scan(&c.p.ID, &c.p.TenantID, &c.p.Name, &c.p.Email, &c.p.Role, &c.hash, &c.name, &c.status) != nil {
 			rows.Close()
 			ingestError(w, 503, "Сервис входа недоступен")
 			return
@@ -283,6 +297,10 @@ func (h *PasswordHandler) Login(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(matches) == 0 {
+		if activationSuspended {
+			writeSuspendedError(w, "")
+			return
+		}
 		if activationPending {
 			roleJSON(w, 409, map[string]any{"activation_required": true, "message": "Код принят. Задайте пароль для входа в сервис."})
 			return
@@ -290,6 +308,18 @@ func (h *PasswordHandler) Login(w http.ResponseWriter, r *http.Request) {
 		ingestError(w, 401, "Неверная почта или пароль, либо доступ отключён")
 		return
 	}
+	activeMatches := make([]candidate, 0, len(matches))
+	for _, c := range matches {
+		if c.status == "suspended" || errors.Is(CheckWorkspaceActive(r.Context(), nil, c.p.TenantID), ErrWorkspaceSuspended) {
+			continue
+		}
+		activeMatches = append(activeMatches, c)
+	}
+	if len(activeMatches) == 0 {
+		writeSuspendedError(w, "")
+		return
+	}
+	matches = activeMatches
 	if len(matches) > 1 {
 		companies := []map[string]string{}
 		for _, c := range matches {
@@ -353,6 +383,14 @@ func (h *PasswordHandler) Activate(w http.ResponseWriter, r *http.Request) {
 	p, err := LookupPrincipal(r.Context(), h.db, input.Code)
 	if err != nil || (!p.Owner && p.Email != email) {
 		ingestError(w, 401, "Код активации или почта не совпадают, либо доступ отключён")
+		return
+	}
+	if wsErr := CheckWorkspaceActive(r.Context(), h.db, p.TenantID); wsErr != nil {
+		if errors.Is(wsErr, ErrWorkspaceSuspended) {
+			writeSuspendedError(w, "")
+			return
+		}
+		ingestError(w, 503, "Сервис входа недоступен")
 		return
 	}
 	if !passwordSlot(w) {

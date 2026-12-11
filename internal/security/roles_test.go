@@ -36,6 +36,9 @@ func TestRolePermissionMatrix(t *testing.T) {
 		{"GET", "/api/new-future-endpoint", []string{"admin"}},
 		{"GET", "/api/tickets/reset", []string{}},
 		{"GET", "/api/tickets/42/extra", []string{"admin"}},
+		{"GET", "/platform-admin/api/workspaces", []string{}},
+		{"POST", "/platform-admin/api/provisioning-keys", []string{}},
+		{"PATCH", "/platform-admin/api/workspaces/default", []string{}},
 	}
 	for _, c := range cases {
 		for _, role := range []string{"employee", "operator", "analyst", "admin", "unknown", ""} {

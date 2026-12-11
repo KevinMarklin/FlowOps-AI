@@ -12,7 +12,8 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /app/server ./cmd/server \
     && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /app/seed-demo ./cmd/seed-demo \
-    && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /app/mock-1c ./cmd/mock-1c
+    && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /app/mock-1c ./cmd/mock-1c \
+    && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /app/platform-admin ./cmd/platform-admin
 
 FROM alpine:3.21
 
@@ -43,6 +44,7 @@ RUN addgroup -S -g 10001 flowops && adduser -S -D -H -u 10001 -G flowops flowops
 COPY --from=builder --chown=10001:10001 /app/server /app/server
 COPY --from=builder --chown=10001:10001 /app/seed-demo /app/seed-demo
 COPY --from=builder --chown=10001:10001 /app/mock-1c /app/mock-1c
+COPY --from=builder --chown=10001:10001 /app/platform-admin /app/platform-admin
 COPY --chown=10001:10001 web/ /app/web/
 COPY --chown=10001:10001 knowledge_base/ /app/knowledge_base/
 COPY --chown=10001:10001 LICENSE NOTICE THIRD_PARTY_NOTICES.md /app/

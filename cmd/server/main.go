@@ -22,6 +22,7 @@ import (
 	"flowops-ai/internal/delivery"
 	"flowops-ai/internal/handlers"
 	"flowops-ai/internal/knowledge"
+	"flowops-ai/internal/platformadmin"
 	"flowops-ai/internal/security"
 	"flowops-ai/internal/settings"
 	"flowops-ai/internal/workflows"
@@ -419,6 +420,33 @@ func main() {
 	mux.HandleFunc("PATCH /api/knowledge/{filename}", knowledgeHandler.Update)
 	mux.HandleFunc("DELETE /api/knowledge/{filename}", knowledgeHandler.Delete)
 
+	superAdminCfg, err := platformadmin.ConfigFromEnv()
+	if err != nil {
+		logger.Error("invalid superadmin configuration", "error", security.SafeLogError(err))
+		os.Exit(1)
+	}
+	superAdminHandler := platformadmin.NewHandler(platformadmin.NewPGStore(pool), superAdminCfg, ticketAnalyzer.ActiveProvider)
+	var superAdminServer *http.Server
+	if superAdminCfg.Enabled && superAdminCfg.BindAddr != "" {
+		// Dedicated VPN/internal listener: main listener always returns 404 for /platform-admin*.
+		mux.Handle("/platform-admin", http.NotFoundHandler())
+		mux.Handle("/platform-admin/", http.NotFoundHandler())
+		superAdminMux := http.NewServeMux()
+		superAdminMux.Handle("/platform-admin", superAdminHandler)
+		superAdminMux.Handle("/platform-admin/", superAdminHandler)
+		superAdminServer = &http.Server{
+			Addr:              superAdminCfg.BindAddr,
+			Handler:           loggingMiddleware(logger, securityHeadersMiddleware(superAdminMux)),
+			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       10 * time.Second,
+			WriteTimeout:      30 * time.Second,
+			IdleTimeout:       60 * time.Second,
+		}
+	} else {
+		mux.Handle("/platform-admin", superAdminHandler)
+		mux.Handle("/platform-admin/", superAdminHandler)
+	}
+
 	bindAddr := strings.TrimSpace(os.Getenv("FLOWOPS_BIND_ADDR"))
 	server := &http.Server{
 		Addr:              bindAddr + ":" + port,
@@ -429,17 +457,29 @@ func main() {
 		IdleTimeout:       60 * time.Second,
 	}
 
-	serverErrors := make(chan error, 1)
+	serverErrors := make(chan error, 2)
 	go func() {
 		logger.Info("server started", "addr", server.Addr)
 		serverErrors <- server.ListenAndServe()
 	}()
+	if superAdminServer != nil {
+		go func() {
+			logger.Info("superadmin server started", "addr", superAdminServer.Addr)
+			serverErrors <- superAdminServer.ListenAndServe()
+		}()
+	}
 
 	shutdownSignal := make(chan os.Signal, 1)
 	signal.Notify(shutdownSignal, os.Interrupt, syscall.SIGTERM)
 	select {
 	case err := <-serverErrors:
 		stopChannels()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = server.Shutdown(ctx)
+		if superAdminServer != nil {
+			_ = superAdminServer.Shutdown(ctx)
+		}
 		if !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("server stopped unexpectedly", "error", security.SafeLogError(err))
 			os.Exit(1)
@@ -451,6 +491,11 @@ func main() {
 		defer cancel()
 		if err := server.Shutdown(ctx); err != nil {
 			logger.Error("graceful shutdown failed", "error", security.SafeLogError(err))
+		}
+		if superAdminServer != nil {
+			if err := superAdminServer.Shutdown(ctx); err != nil {
+				logger.Error("superadmin graceful shutdown failed", "error", security.SafeLogError(err))
+			}
 		}
 	}
 }

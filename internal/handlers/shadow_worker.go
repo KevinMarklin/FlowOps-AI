@@ -38,7 +38,7 @@ func (h *TicketsHandler) StartShadowWorker(ctx context.Context) {
 	}()
 }
 func (h *TicketsHandler) captureShadow(ctx context.Context) {
-	rows, err := h.db.Query(ctx, `SELECT tenant_id FROM ai_shadow_settings WHERE config->>'enabled'='true' AND config->>'capture_tickets'='true' ORDER BY tenant_id LIMIT 100`)
+	rows, err := h.db.Query(ctx, `SELECT s.tenant_id FROM ai_shadow_settings s LEFT JOIN workspaces w ON w.tenant_id=s.tenant_id WHERE s.config->>'enabled'='true' AND s.config->>'capture_tickets'='true' AND COALESCE(w.status,'active')<>'suspended' ORDER BY s.tenant_id LIMIT 100`)
 	if err != nil {
 		return
 	}
@@ -145,7 +145,7 @@ func (h *TicketsHandler) processShadow(parent context.Context) {
 	var id, revision int64
 	var tenant, text string
 	var configRaw []byte
-	err = tx.QueryRow(parent, `SELECT i.id,i.tenant_id,i.raw_text,s.config,s.revision FROM ai_shadow_items i JOIN ai_shadow_settings s ON s.tenant_id=i.tenant_id WHERE i.state='queued' AND s.config->>'enabled'='true' AND COALESCE((SELECT analyses FROM ai_shadow_daily d WHERE d.tenant_id=i.tenant_id AND d.day=(NOW() AT TIME ZONE 'UTC')::date),0)<(s.config->>'daily_limit')::int ORDER BY i.created_at FOR UPDATE OF i,s SKIP LOCKED LIMIT 1`).Scan(&id, &tenant, &text, &configRaw, &revision)
+	err = tx.QueryRow(parent, `SELECT i.id,i.tenant_id,i.raw_text,s.config,s.revision FROM ai_shadow_items i JOIN ai_shadow_settings s ON s.tenant_id=i.tenant_id LEFT JOIN workspaces w ON w.tenant_id=i.tenant_id WHERE i.state='queued' AND s.config->>'enabled'='true' AND COALESCE(w.status,'active')<>'suspended' AND COALESCE((SELECT analyses FROM ai_shadow_daily d WHERE d.tenant_id=i.tenant_id AND d.day=(NOW() AT TIME ZONE 'UTC')::date),0)<(s.config->>'daily_limit')::int ORDER BY i.created_at FOR UPDATE OF i,s SKIP LOCKED LIMIT 1`).Scan(&id, &tenant, &text, &configRaw, &revision)
 	if err != nil {
 		return
 	}

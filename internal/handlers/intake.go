@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flowops-ai/internal/settings"
 	"io"
 	"net/http"
@@ -14,6 +15,14 @@ import (
 // IntakePreview never creates or changes tickets. Governed model generation may
 // consume organization AI quota; unavailable generation sends no invented questions.
 func (h *TicketsHandler) IntakePreview(w http.ResponseWriter, r *http.Request) {
+	if err := security.CheckWorkspaceActive(r.Context(), h.db, security.TenantID(r.Context())); err != nil {
+		if errors.Is(err, security.ErrWorkspaceSuspended) {
+			writeWorkspaceSuspended(w, "Организация временно приостановлена: приём новых заявок отключён.")
+			return
+		}
+		writeError(w, http.StatusServiceUnavailable, "Не удалось проверить статус организации")
+		return
+	}
 	var input struct {
 		Message string         `json:"message"`
 		Details intake.Details `json:"details"`
