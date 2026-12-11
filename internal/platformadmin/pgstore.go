@@ -286,9 +286,9 @@ func (s *PGStore) UpdateWorkspace(ctx context.Context, tenantID string, patch Wo
 			 VALUES($1,TRUE,$2::jsonb)
 			 ON CONFLICT(tenant_id,id) DO UPDATE
 			 SET platform_config = jsonb_set(
-				COALESCE(app_settings.platform_config, '{}'::jsonb),
+				CASE WHEN jsonb_typeof(app_settings.platform_config) = 'object' THEN app_settings.platform_config ELSE '{}'::jsonb END,
 				'{ai}',
-				COALESCE(app_settings.platform_config->'ai', '{}'::jsonb) || jsonb_build_object('daily_limit', $3::int),
+				(CASE WHEN jsonb_typeof(app_settings.platform_config->'ai') = 'object' THEN app_settings.platform_config->'ai' ELSE '{}'::jsonb END) || jsonb_build_object('daily_limit', $3::int),
 				TRUE
 			 )`,
 			tenantID, limitJSON, *patch.DailyAILimit,

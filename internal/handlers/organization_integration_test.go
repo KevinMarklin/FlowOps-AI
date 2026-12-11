@@ -19,6 +19,7 @@ import (
 func TestOrganizationRegistrationSeedsIsolatedWorkspace(t *testing.T) {
 	db := replyTestDB(t)
 	t.Chdir(t.TempDir())
+	t.Setenv("FLOWOPS_ALLOW_OPEN_WORKSPACE_SIGNUP", "true")
 	handler := security.NewWorkspaceHandler(db)
 	invalid := httptest.NewRecorder()
 	handler.Create(invalid, httptest.NewRequest("POST", "/api/v1/workspaces", strings.NewReader(`{"name":"Invalid","organization_type":"invalid"}`)))

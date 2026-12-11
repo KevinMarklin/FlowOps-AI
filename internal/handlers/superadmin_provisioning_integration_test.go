@@ -214,7 +214,7 @@ func TestSuperAdminAndProvisioningPostgresIntegration(t *testing.T) {
 	// 4. Activate owner account, verify login works, then suspend via SuperAdmin PATCH.
 	pwHandler := security.NewPasswordHandler(db)
 	actPayload, _ := json.Marshal(map[string]string{
-		"token":    createdWS.Token,
+		"code":     createdWS.Token,
 		"email":    "rector@vuz.test",
 		"password": "RectorPassword!2026",
 	})
@@ -255,13 +255,23 @@ func TestSuperAdminAndProvisioningPostgresIntegration(t *testing.T) {
 		t.Fatalf("CheckWorkspaceActive on suspended tenant: expected ErrWorkspaceSuspended, got %v", err)
 	}
 
+	// SuperAdmin /workspaces lists the provisioned workspace with aggregates and limits.
+	listWSReq := httptest.NewRequest(http.MethodGet, "/platform-admin/api/workspaces", nil)
+	listWSReq.RemoteAddr = "127.0.0.1:41000"
+	listWSReq.AddCookie(sessCookie)
+	listWSRec := httptest.NewRecorder()
+	saHandler.ServeHTTP(listWSRec, listWSReq)
+	if listWSRec.Code != http.StatusOK || !strings.Contains(listWSRec.Body.String(), createdWS.TenantID) || !strings.Contains(listWSRec.Body.String(), `"daily_ai_limit":77`) {
+		t.Fatalf("superadmin /workspaces: expected 200 with %s, got %d %s", createdWS.TenantID, listWSRec.Code, listWSRec.Body.String())
+	}
+
 	// SuperAdmin /health returns 200 against real PostgreSQL.
 	healthReq := httptest.NewRequest(http.MethodGet, "/platform-admin/api/health", nil)
 	healthReq.RemoteAddr = "127.0.0.1:41000"
 	healthReq.AddCookie(sessCookie)
 	healthRec := httptest.NewRecorder()
 	saHandler.ServeHTTP(healthRec, healthReq)
-	if healthRec.Code != http.StatusOK || !strings.Contains(healthRec.Body.String(), `"db_status"` ) && !strings.Contains(healthRec.Body.String(), `"status":"ok"`) {
+	if healthRec.Code != http.StatusOK || !strings.Contains(healthRec.Body.String(), `"status":"ok"`) || !strings.Contains(healthRec.Body.String(), `"ticket_deliveries"`) {
 		t.Fatalf("superadmin /health: expected 200 ok, got %d %s", healthRec.Code, healthRec.Body.String())
 	}
 }

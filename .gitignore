@@ -4,6 +4,11 @@
 
 # Compiled binaries and test output
 *.exe
+/server
+/evaluate
+/seed-demo
+/mock-1c
+/platform-admin
 *.dll
 *.so
 *.dylib

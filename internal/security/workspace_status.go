@@ -45,13 +45,14 @@ func RegisterWorkspaceStatusOverrideForTest(tenantID, status string) func() {
 }
 
 // OpenWorkspaceSignupAllowed reports whether public workspace self-registration
-// without a provisioning key is permitted. Empty/unset defaults to true to stay
-// backward-compatible with existing Go tests; .env.example and docker-compose.yml
-// configure false for production while docker-compose.demo.yml sets true.
+// without a provisioning key is permitted. Fails closed (false) when
+// FLOWOPS_ALLOW_OPEN_WORKSPACE_SIGNUP is unset or invalid so production
+// deployments never expose open signup accidentally. Demo configs
+// (docker-compose.demo.yml) and open-signup tests explicitly set true.
 func OpenWorkspaceSignupAllowed() bool {
 	raw := strings.TrimSpace(os.Getenv("FLOWOPS_ALLOW_OPEN_WORKSPACE_SIGNUP"))
 	if raw == "" {
-		return true
+		return false
 	}
 	parsed, err := strconv.ParseBool(raw)
 	if err != nil {

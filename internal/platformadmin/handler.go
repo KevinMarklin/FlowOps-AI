@@ -144,6 +144,17 @@ func (h *Handler) requireAuth(mutating bool, next authedHandler) http.HandlerFun
 }
 
 func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
+	ip := security.RequestClientIP(r)
+	ua := truncateString(strings.TrimSpace(r.UserAgent()), 256)
+	if !h.allowLoginKey("ip:" + ip) {
+		h.recordAudit(r, AuditEntry{
+			EventType: "LOGIN_RATE_LIMITED",
+			IP:        ip,
+			Details:   map[string]any{"scope": "ip", "user_agent": ua},
+		})
+		writeJSONError(w, http.StatusTooManyRequests, "Слишком много попыток входа. Повторите через минуту")
+		return
+	}
 	var input struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`
@@ -152,16 +163,14 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !decodeStrictJSON(w, r, 4096, &input) {
 		return
 	}
-	ip := security.RequestClientIP(r)
-	ua := truncateString(strings.TrimSpace(r.UserAgent()), 256)
 
 	email, ok := NormalizeEmail(input.Email)
-	if !h.allowLogin(ip, email) {
+	if email != "" && !h.allowLoginKey("email:"+email) {
 		h.recordAudit(r, AuditEntry{
 			EventType:  "LOGIN_RATE_LIMITED",
 			AdminEmail: email,
 			IP:         ip,
-			Details:    map[string]any{"user_agent": ua},
+			Details:    map[string]any{"scope": "email", "user_agent": ua},
 		})
 		writeJSONError(w, http.StatusTooManyRequests, "Слишком много попыток входа. Повторите через минуту")
 		return
@@ -663,7 +672,7 @@ func (h *Handler) handleHealth(w http.ResponseWriter, r *http.Request, _ Admin, 
 	})
 }
 
-func (h *Handler) allowLogin(ip, email string) bool {
+func (h *Handler) allowLoginKey(key string) bool {
 	now := h.now()
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -672,24 +681,28 @@ func (h *Handler) allowLogin(ip, email string) bool {
 			delete(h.windows, k)
 		}
 	}
-	keys := []string{"ip:" + ip}
-	if email != "" {
-		keys = append(keys, "email:"+email)
-	}
-	for _, k := range keys {
-		w, ok := h.windows[k]
-		if !ok {
-			if len(h.windows) >= 10000 {
-				return false
+	w, ok := h.windows[key]
+	if !ok {
+		if len(h.windows) >= 10000 {
+			oldestKey := ""
+			var oldestTime time.Time
+			for k, candidate := range h.windows {
+				if oldestKey == "" || candidate.started.Before(oldestTime) {
+					oldestKey = k
+					oldestTime = candidate.started
+				}
 			}
-			w = rateWindow{started: now}
+			if oldestKey != "" {
+				delete(h.windows, oldestKey)
+			}
 		}
-		if w.count >= 10 {
-			return false
-		}
-		w.count++
-		h.windows[k] = w
+		w = rateWindow{started: now}
 	}
+	if w.count >= 10 {
+		return false
+	}
+	w.count++
+	h.windows[key] = w
 	return true
 }
 

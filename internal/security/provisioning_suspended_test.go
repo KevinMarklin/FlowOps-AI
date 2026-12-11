@@ -238,6 +238,23 @@ func TestProvisioningKeySingleUseUnderConcurrency(t *testing.T) {
 	}
 }
 
+func TestOpenWorkspaceSignupDefaultsFailClosed(t *testing.T) {
+	t.Setenv("FLOWOPS_ALLOW_OPEN_WORKSPACE_SIGNUP", "")
+	if OpenWorkspaceSignupAllowed() {
+		t.Fatal("OpenWorkspaceSignupAllowed must default to false (fail-closed) when unset")
+	}
+	store := &fakeWorkspaceStore{}
+	h := NewWorkspaceHandler(nil).WithCreationStore(store)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/workspaces", strings.NewReader(`{"name":"Unset Env Org","organization_type":"education"}`))
+	req.RemoteAddr = "10.0.2.9:3000"
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.Create(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("unset FLOWOPS_ALLOW_OPEN_WORKSPACE_SIGNUP without key: expected 403, got %d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestOpenWorkspaceSignupAllowedWhenTrue(t *testing.T) {
 	t.Setenv("FLOWOPS_ALLOW_OPEN_WORKSPACE_SIGNUP", "true")
 	store := &fakeWorkspaceStore{}

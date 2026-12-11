@@ -477,3 +477,57 @@ func TestSuperAdminDisableAndResetTOTPRevokeSessions(t *testing.T) {
 		t.Fatalf("disabled admin login must fail with 401, got %d", loginDisabled.Code)
 	}
 }
+
+func TestSuperAdminLoginRateLimit(t *testing.T) {
+	h, store, totpSecret := setupTestSuperAdmin(t, true, "10.100.0.0/24,127.0.0.1/32")
+	current := time.Now().UTC()
+	h.nowFunc = func() time.Time { return current }
+
+	// 10 failed login attempts from one VPN NAT IP hit the per-IP limit (10/min).
+	for i := 0; i < 10; i++ {
+		rec := doSuperAdminLogin(t, h, "10.100.0.5:40000", "superadmin@platform.local", "WrongPassword1234", "000000")
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: expected 401, got %d", i+1, rec.Code)
+		}
+	}
+
+	// 11th attempt from same IP must return 429 even with valid password + TOTP.
+	code, err := cryptobox.TOTPCodeAt(totpSecret, current)
+	if err != nil {
+		t.Fatalf("TOTPCodeAt: %v", err)
+	}
+	limitedIP := doSuperAdminLogin(t, h, "10.100.0.5:40001", "superadmin@platform.local", "SuperAdminPass!2026", code)
+	if limitedIP.Code != http.StatusTooManyRequests {
+		t.Fatalf("11th attempt from same IP: expected 429, got %d body=%s", limitedIP.Code, limitedIP.Body.String())
+	}
+
+	// Another IP targeting the same email also hits the per-email limit (10/min).
+	limitedEmail := doSuperAdminLogin(t, h, "10.100.0.9:40002", "superadmin@platform.local", "SuperAdminPass!2026", code)
+	if limitedEmail.Code != http.StatusTooManyRequests {
+		t.Fatalf("attempt on rate-limited email from another IP: expected 429, got %d body=%s", limitedEmail.Code, limitedEmail.Body.String())
+	}
+
+	// Audit log must record LOGIN_RATE_LIMITED.
+	entries, err := store.ListAudit(context.Background(), 20)
+	if err != nil {
+		t.Fatalf("ListAudit: %v", err)
+	}
+	foundRateLimitAudit := false
+	for _, e := range entries {
+		if e.EventType == "LOGIN_RATE_LIMITED" {
+			foundRateLimitAudit = true
+			break
+		}
+	}
+	if !foundRateLimitAudit {
+		t.Fatal("expected LOGIN_RATE_LIMITED entry in platform_audit_logs")
+	}
+
+	// After 61 seconds the rate-limit window expires and valid login succeeds.
+	current = current.Add(61 * time.Second)
+	freshCode, _ := cryptobox.TOTPCodeAt(totpSecret, current)
+	recovered := doSuperAdminLogin(t, h, "10.100.0.5:40003", "superadmin@platform.local", "SuperAdminPass!2026", freshCode)
+	if recovered.Code != http.StatusOK {
+		t.Fatalf("login after rate-limit window reset: expected 200, got %d body=%s", recovered.Code, recovered.Body.String())
+	}
+}

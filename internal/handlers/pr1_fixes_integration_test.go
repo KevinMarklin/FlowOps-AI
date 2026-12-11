@@ -686,6 +686,7 @@ func TestAuditScopeDelegatedAdminStatsChannelsWorkflowsAndWorkspaceDefaults(t *t
 	}
 
 	// 7) Newly created workspace gets default ai.daily_limit == 200.
+	t.Setenv("FLOWOPS_ALLOW_OPEN_WORKSPACE_SIGNUP", "true")
 	wsReq := httptest.NewRequest("POST", "/api/v1/workspaces", strings.NewReader(`{"name":"New Quota Co"}`))
 	wsW := httptest.NewRecorder()
 	wh.Create(wsW, wsReq)
