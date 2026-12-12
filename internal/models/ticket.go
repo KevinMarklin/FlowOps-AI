@@ -83,6 +83,7 @@ type CreateTicketRequest struct {
 type IngestRequest struct {
 	BotMessageKeys      []string        `json:"-"`
 	ReplyToTicketID     int             `json:"-"`
+	AssetID             string          `json:"asset_id,omitempty"`
 	Intake              *intake.Details `json:"intake,omitempty"`
 	IdempotencyKey      string          `json:"idempotency_key,omitempty"`
 	Channel             string          `json:"channel"`

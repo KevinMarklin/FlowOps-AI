@@ -55,6 +55,10 @@ func ProtectOperatorTenants(next http.Handler, db *pgxpool.Pool) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		if strings.HasPrefix(path, "/api/v1/public/") && (r.Method == http.MethodGet || r.Method == http.MethodPost) {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if r.Method == http.MethodPost && (path == "/api/v1/auth/login" || path == "/api/v1/auth/activate" || path == "/api/v1/auth/logout" || path == "/api/v1/demo/switch") {
 			next.ServeHTTP(w, r)
 			return

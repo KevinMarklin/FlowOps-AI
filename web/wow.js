@@ -293,6 +293,9 @@
       });
       if (!response.ok) return null;
       const data = await response.json().catch(() => null);
+      if (data && typeof data.open_workspace_signup === 'boolean') {
+        api()?.applyWorkspaceSignupPolicy?.(data.open_workspace_signup);
+      }
       if (!data || data.enabled !== true || !Array.isArray(data.accounts) || !data.accounts.length) {
         demoConfig = null;
         renderDemoAuthPanel();

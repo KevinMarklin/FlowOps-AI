@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"flowops-ai/internal/models"
+	"flowops-ai/internal/security"
 	"flowops-ai/internal/settings"
 )
 
@@ -110,8 +111,10 @@ func handleTelegramEmployee(ctx context.Context, update telegramUpdate, service 
 	if text == "" {
 		return nil
 	}
-	if reply, linked, handled := botLinkCommandResult(ctx, fmt.Sprintf("tg:%d", chatID), text, service); handled {
+	sender := fmt.Sprintf("tg:%d", chatID)
+	if reply, linked, handled := botLinkCommandResult(ctx, sender, text, service); handled {
 		drafts.close(chatID)
+		drafts.clearOTP(chatID)
 		screen := telegramScreen{Text: reply, Buttons: [][]telegramButton{menuButton()}}
 		if linked {
 			screen = telegramScreen{
@@ -125,8 +128,65 @@ func handleTelegramEmployee(ctx context.Context, update telegramUpdate, service 
 		}
 		return err
 	}
+	if accessSvc, ok := service.(BotRequesterAccess); ok {
+		accessStatus, accessErr := accessSvc.BotAccessCheck(ctx, sender)
+		if accessErr == nil {
+			if accessStatus.Suspended {
+				drafts.close(chatID)
+				return command(ctx, "sendMessage", telegramScreenBody(chatID, telegramScreen{Text: security.WorkspaceSuspendedReply}))
+			}
+			// Handle QR deep link (/start asset_<id>).
+			if assetID, isAsset := parseAssetDeepLink(text); isAsset {
+				asset, assetErr := accessSvc.BotAssetInfo(ctx, assetID)
+				if assetErr != nil {
+					drafts.close(chatID)
+					return command(ctx, "sendMessage", telegramScreenBody(chatID, telegramScreen{Text: "Объект по QR-коду не найден или отключён.", Buttons: [][]telegramButton{menuButton()}}))
+				}
+				if dialogue, ok := service.(EmployeeDialogue); ok {
+					_ = dialogue.BotActivate(ctx, sender, 0)
+				}
+				drafts.close(chatID)
+				drafts.setAsset(chatID, asset.ID)
+				if accessStatus.Mode == settings.RequesterAccessEmailDomainOTP && !accessStatus.Verified {
+					domainsText := strings.Join(accessStatus.AllowedDomains, ", ")
+					prompt := fmt.Sprintf("Объект: **%s**\n\nДля подачи обращения подтвердите корпоративную почту (домены: %s). Отправьте ваш email в ответном сообщении.", shortTelegramText(asset.Name, 160), domainsText)
+					return command(ctx, "sendMessage", telegramScreenBody(chatID, telegramScreen{Text: prompt, Buttons: [][]telegramButton{{{"↩️ Отмена", "emp:menu"}}}}))
+				}
+				drafts.open(chatID)
+				return command(ctx, "sendMessage", telegramScreenBody(chatID, telegramScreen{Text: formatAssetPrompt(asset), Buttons: [][]telegramButton{{{"↩️ Отмена", "emp:menu"}}}}))
+			}
+			// Handle email_domain_otp verification step for unverified requesters.
+			if accessStatus.Mode == settings.RequesterAccessEmailDomainOTP && !accessStatus.Verified && !strings.HasPrefix(text, "/") {
+				if pendingEmail, waitingCode := drafts.pendingOTP(chatID); waitingCode && isSixDigitCode(text) {
+					verifiedEmail, vErr := accessSvc.BotVerifyOTP(ctx, sender, pendingEmail, text)
+					if vErr != nil {
+						return command(ctx, "sendMessage", telegramScreenBody(chatID, telegramScreen{Text: botOTPVerifyErrorMessage(vErr), Buttons: [][]telegramButton{{{"↩️ Отмена", "emp:menu"}}}}))
+					}
+					drafts.clearOTP(chatID)
+					if pendingAssetID := drafts.asset(chatID); pendingAssetID != "" {
+						if asset, aErr := accessSvc.BotAssetInfo(ctx, pendingAssetID); aErr == nil {
+							drafts.open(chatID)
+							return command(ctx, "sendMessage", telegramScreenBody(chatID, telegramScreen{Text: fmt.Sprintf("Корпоративная почта %s подтверждена!\n\n%s", verifiedEmail, formatAssetPrompt(asset)), Buttons: [][]telegramButton{{{"↩️ Отмена", "emp:menu"}}}}))
+						}
+					}
+					drafts.open(chatID)
+					return command(ctx, "sendMessage", telegramScreenBody(chatID, telegramScreen{Text: fmt.Sprintf("Корпоративная почта %s подтверждена! Теперь опишите вашу проблему одним сообщением.", verifiedEmail), Buttons: employeeMainMenu(ctx, loader).Buttons}))
+				}
+				if email, _, validEmail := security.NormalizeEmail(text); validEmail {
+					if rErr := accessSvc.BotRequestOTP(ctx, sender, email); rErr != nil {
+						return command(ctx, "sendMessage", telegramScreenBody(chatID, telegramScreen{Text: botOTPRequestErrorMessage(rErr, accessStatus.AllowedDomains), Buttons: [][]telegramButton{{{"↩️ Отмена", "emp:menu"}}}}))
+					}
+					drafts.openOTP(chatID, email)
+					return command(ctx, "sendMessage", telegramScreenBody(chatID, telegramScreen{Text: fmt.Sprintf("Мы отправили 6-значный код подтверждения на %s. Введите его в ответном сообщении (код действует 10 минут).", email), Buttons: [][]telegramButton{{{"↩️ Отмена", "emp:menu"}}}}))
+				}
+				domainsText := strings.Join(accessStatus.AllowedDomains, ", ")
+				return command(ctx, "sendMessage", telegramScreenBody(chatID, telegramScreen{Text: fmt.Sprintf("Для подачи обращения подтвердите корпоративную почту (разрешённые домены: %s). Отправьте ваш email в ответном сообщении.", domainsText), Buttons: [][]telegramButton{{{"↩️ Отмена", "emp:menu"}}}}))
+			}
+		}
+	}
 	if strings.HasPrefix(text, "/") && !(text == "/skip" && drafts.intake.get(chatID) != nil) {
 		drafts.close(chatID)
+		drafts.clearOTP(chatID)
 		fields := strings.Fields(text)
 		name, _, _ := strings.Cut(fields[0], "@")
 		screen := employeeMainMenu(ctx, loader)
@@ -134,20 +194,20 @@ func handleTelegramEmployee(ctx context.Context, update telegramUpdate, service 
 		case "/start", "/menu", "/cancel":
 		case "/new":
 			if dialogue, ok := service.(EmployeeDialogue); ok {
-				if err := dialogue.BotActivate(ctx, fmt.Sprintf("tg:%d", chatID), 0); err != nil {
+				if err := dialogue.BotActivate(ctx, sender, 0); err != nil {
 					return err
 				}
 			}
-			screen = employeeAction(ctx, fmt.Sprintf("tg:%d", chatID), "emp:new", service, loader)
+			screen = employeeAction(ctx, sender, "emp:new", service, loader)
 		case "/help":
-			screen = employeeAction(ctx, fmt.Sprintf("tg:%d", chatID), "emp:help", service, loader)
+			screen = employeeAction(ctx, sender, "emp:help", service, loader)
 		case "/ticket":
 			if len(fields) != 2 {
-				screen = employeeAction(ctx, fmt.Sprintf("tg:%d", chatID), "emp:find", service, loader)
+				screen = employeeAction(ctx, sender, "emp:find", service, loader)
 			} else if id, err := strconv.Atoi(strings.TrimPrefix(fields[1], "#")); err == nil && id > 0 {
-				screen = employeeAction(ctx, fmt.Sprintf("tg:%d", chatID), fmt.Sprintf("emp:ticket:%d", id), service, loader)
+				screen = employeeAction(ctx, sender, fmt.Sprintf("emp:ticket:%d", id), service, loader)
 			} else {
-				screen = employeeAction(ctx, fmt.Sprintf("tg:%d", chatID), "emp:find", service, loader)
+				screen = employeeAction(ctx, sender, "emp:find", service, loader)
 			}
 		default:
 			screen.Text = "Такой команды нет. Выберите действие в меню сотрудника."
@@ -163,7 +223,7 @@ func handleTelegramEmployee(ctx context.Context, update telegramUpdate, service 
 	if drafts.waitingLookup(chatID) {
 		if id, err := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(text), "#")); err == nil && id > 0 {
 			drafts.close(chatID)
-			screen := employeeAction(ctx, fmt.Sprintf("tg:%d", chatID), fmt.Sprintf("emp:ticket:%d", id), service, loader)
+			screen := employeeAction(ctx, sender, fmt.Sprintf("emp:ticket:%d", id), service, loader)
 			screen.KeepHistory = true
 			return command(ctx, "sendMessage", telegramScreenBody(chatID, screen))
 		}
@@ -172,7 +232,7 @@ func handleTelegramEmployee(ctx context.Context, update telegramUpdate, service 
 	if !drafts.waiting(chatID) {
 		if dialogue, ok := service.(EmployeeDialogue); ok {
 			key := fmt.Sprintf("tg-message:%d", update.Message.MessageID)
-			ticket, err := dialogue.BotContinue(ctx, fmt.Sprintf("tg:%d", chatID), text, key)
+			ticket, err := dialogue.BotContinue(ctx, sender, text, key)
 			if err == nil {
 				return command(ctx, "sendMessage", telegramScreenBody(chatID, employeeDialogueUpdate(ticket)))
 			}
@@ -181,7 +241,16 @@ func handleTelegramEmployee(ctx context.Context, update telegramUpdate, service 
 			}
 		}
 	}
+	seamlessDirect := false
 	if !drafts.waiting(chatID) {
+		if accessSvc, ok := service.(BotRequesterAccess); ok {
+			if st, err := accessSvc.BotAccessCheck(ctx, sender); err == nil && (st.Mode == settings.RequesterAccessOpenChannels || (st.Mode == settings.RequesterAccessEmailDomainOTP && st.Verified)) {
+				seamlessDirect = true
+				drafts.open(chatID)
+			}
+		}
+	}
+	if !drafts.waiting(chatID) && !seamlessDirect {
 		return command(ctx, "sendMessage", telegramScreenBody(chatID, telegramScreen{
 			Text:    "Чтобы отправить обращение, нажмите «✍️ Новое обращение», затем опишите проблему одним сообщением.",
 			Buttons: [][]telegramButton{{{"✍️ Новое обращение", "emp:new"}}, menuButton()},
@@ -192,11 +261,16 @@ func handleTelegramEmployee(ctx context.Context, update telegramUpdate, service 
 	if update.Message.MessageID > 0 {
 		key = fmt.Sprintf("tg-message:%d", update.Message.MessageID)
 	}
-	draft, question := drafts.intake.advance(chatID, text, key)
-	if question != "" {
-		return command(ctx, "sendMessage", telegramScreenBody(chatID, telegramScreen{Text: question, Buttons: [][]telegramButton{{{"↩️ Отмена", "emp:menu"}}}}))
+	attachedAssetID := drafts.asset(chatID)
+	var draft *intakeDraft
+	if attachedAssetID == "" {
+		var question string
+		draft, question = drafts.intake.advance(chatID, text, key)
+		if question != "" {
+			return command(ctx, "sendMessage", telegramScreenBody(chatID, telegramScreen{Text: question, Buttons: [][]telegramButton{{{"↩️ Отмена", "emp:menu"}}}}))
+		}
 	}
-	request := models.IngestRequest{Channel: "bot", Sender: fmt.Sprintf("tg:%d", chatID), Message: text, RequireConfirmation: true, IdempotencyKey: key}
+	request := models.IngestRequest{Channel: "bot", Sender: sender, AssetID: attachedAssetID, Message: text, RequireConfirmation: true, IdempotencyKey: key}
 	request.BotMessageKeys = intakeMessageKeys(draft, key)
 	if draft != nil {
 		request.Message = draft.Message
@@ -205,7 +279,7 @@ func handleTelegramEmployee(ctx context.Context, update telegramUpdate, service 
 	}
 	result, err := ingest(ctx, request)
 	if err != nil {
-		return command(ctx, "sendMessage", telegramScreenBody(chatID, telegramScreen{Text: "Не удалось отправить обращение. Отправьте текст ещё раз или нажмите «Отмена».", Buttons: [][]telegramButton{{{"↩️ Отмена", "emp:menu"}}}}))
+		return command(ctx, "sendMessage", telegramScreenBody(chatID, telegramScreen{Text: botIngestErrorMessage(err), Buttons: [][]telegramButton{{{"↩️ Отмена", "emp:menu"}}}}))
 	}
 	drafts.close(chatID)
 	if dialogue, ok := service.(EmployeeDialogue); ok {

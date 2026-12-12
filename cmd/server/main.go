@@ -378,6 +378,11 @@ func main() {
 	mux.HandleFunc("PUT /api/v1/assets/{id}", ticketsHandler.Assets)
 	mux.HandleFunc("GET /api/v1/assets/{id}/context", ticketsHandler.Assets)
 	mux.HandleFunc("GET /api/v1/assets/{id}/qr", ticketsHandler.Assets)
+	mux.HandleFunc("GET /api/v1/public/assets/{id}", ticketsHandler.PublicAsset)
+	mux.HandleFunc("POST /api/v1/public/assets/{id}/otp/request", ticketsHandler.PublicAssetOTPRequest)
+	mux.HandleFunc("POST /api/v1/public/assets/{id}/otp/verify", ticketsHandler.PublicAssetOTPVerify)
+	mux.HandleFunc("POST /api/v1/public/assets/{id}/tickets", ticketsHandler.PublicAssetTicketCreate)
+	mux.HandleFunc("GET /api/v1/public/tickets/{token}", ticketsHandler.PublicTicketStatus)
 	mux.HandleFunc("GET /api/v1/workflows", ticketsHandler.WorkflowDefinitions)
 	mux.HandleFunc("POST /api/v1/workflows", ticketsHandler.WorkflowDefinitions)
 	mux.HandleFunc("PUT /api/v1/workflows/{id}", ticketsHandler.WorkflowDefinitions)
@@ -425,7 +430,7 @@ func main() {
 		logger.Error("invalid superadmin configuration", "error", security.SafeLogError(err))
 		os.Exit(1)
 	}
-	superAdminHandler := platformadmin.NewHandler(platformadmin.NewPGStore(pool), superAdminCfg, ticketAnalyzer.ActiveProvider)
+	superAdminHandler := platformadmin.NewHandler(platformadmin.NewPGStore(pool), superAdminCfg, ticketAnalyzer.ActiveProvider).WithBrandAssets(os.DirFS("web/assets"))
 	var superAdminServer *http.Server
 	if superAdminCfg.Enabled && superAdminCfg.BindAddr != "" {
 		// Dedicated VPN/internal listener: main listener always returns 404 for /platform-admin*.

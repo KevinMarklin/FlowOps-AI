@@ -281,3 +281,39 @@ func TestSuspendedWorkspaceOverrideBlocksCheckWorkspaceActive(t *testing.T) {
 		t.Fatalf("expected active workspace to pass, got %v", err)
 	}
 }
+
+func TestDemoAccountsExposesOpenWorkspaceSignupFlag(t *testing.T) {
+	t.Setenv("FLOWOPS_DEMO_MODE", "false")
+	pw := NewPasswordHandler(nil)
+
+	t.Setenv("FLOWOPS_ALLOW_OPEN_WORKSPACE_SIGNUP", "")
+	recClosed := httptest.NewRecorder()
+	pw.DemoAccounts(recClosed, httptest.NewRequest(http.MethodGet, "/api/v1/demo/accounts", nil))
+	if recClosed.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", recClosed.Code)
+	}
+	var closedPayload struct {
+		Enabled             bool `json:"enabled"`
+		OpenWorkspaceSignup bool `json:"open_workspace_signup"`
+	}
+	if err := json.Unmarshal(recClosed.Body.Bytes(), &closedPayload); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if closedPayload.Enabled || closedPayload.OpenWorkspaceSignup {
+		t.Fatalf("expected enabled=false & open_workspace_signup=false, got %+v", closedPayload)
+	}
+
+	t.Setenv("FLOWOPS_ALLOW_OPEN_WORKSPACE_SIGNUP", "true")
+	recOpen := httptest.NewRecorder()
+	pw.DemoAccounts(recOpen, httptest.NewRequest(http.MethodGet, "/api/v1/demo/accounts", nil))
+	var openPayload struct {
+		Enabled             bool `json:"enabled"`
+		OpenWorkspaceSignup bool `json:"open_workspace_signup"`
+	}
+	if err := json.Unmarshal(recOpen.Body.Bytes(), &openPayload); err != nil {
+		t.Fatalf("decode open response: %v", err)
+	}
+	if openPayload.Enabled || !openPayload.OpenWorkspaceSignup {
+		t.Fatalf("expected enabled=false & open_workspace_signup=true, got %+v", openPayload)
+	}
+}

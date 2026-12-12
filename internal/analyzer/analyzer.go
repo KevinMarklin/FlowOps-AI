@@ -136,6 +136,10 @@ func (a *Analyzer) AnalyzeWithSender(ctx context.Context, rawText, sender string
 	}
 	// Sender identities are routing metadata; never append them to the model input.
 	masked := security.MaskPII(rawText)
+	if isOffTopic, reason := CheckOffTopic(masked.MaskedText); isOffTopic {
+		slog.Info("[AI] Off-topic request filtered before RAG/LLM", "reason", reason)
+		return offTopicResult(masked, reason, time.Since(started).Milliseconds())
+	}
 	builderConfig := a.currentBuilderConfig(ctx)
 	providers := a.approvedProviders()
 	if localOnly(ctx) {
@@ -212,6 +216,9 @@ func (a *Analyzer) AnalyzeSandbox(ctx context.Context, message string) Result {
 		return reviewResult(reason)
 	}
 	masked := security.MaskPII(message)
+	if isOffTopic, reason := CheckOffTopic(masked.MaskedText); isOffTopic {
+		return offTopicResult(masked, reason, time.Since(started).Milliseconds())
+	}
 	builderConfig := a.currentBuilderConfig(ctx)
 	providers := a.approvedProviders()
 	if localOnly(ctx) {

@@ -39,25 +39,107 @@ type SLAPolicy struct {
 	ResolutionMinutes    int    `json:"resolution_minutes"`
 	Clock                string `json:"clock"`
 }
+
+const (
+	RequesterAccessInviteOnly     = "invite_only"
+	RequesterAccessOpenChannels   = "open_channels"
+	RequesterAccessEmailDomainOTP = "email_domain_otp"
+	DefaultRequesterRateLimit5m   = 10
+	DefaultRequesterRateLimit24h  = 40
+)
+
+type RequesterAccessSettings struct {
+	Mode           string   `json:"mode"`
+	AllowedDomains []string `json:"allowed_domains"`
+	RateLimit5m    int      `json:"rate_limit_5m"`
+	RateLimit24h   int      `json:"rate_limit_24h"`
+}
+
+func DefaultRequesterAccessSettings() RequesterAccessSettings {
+	return RequesterAccessSettings{
+		Mode:           RequesterAccessInviteOnly,
+		AllowedDomains: []string{},
+		RateLimit5m:    DefaultRequesterRateLimit5m,
+		RateLimit24h:   DefaultRequesterRateLimit24h,
+	}
+}
+
+var domainPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
+
+func (r *RequesterAccessSettings) Normalize() {
+	r.Mode = strings.ToLower(strings.TrimSpace(r.Mode))
+	if r.Mode == "" {
+		r.Mode = RequesterAccessInviteOnly
+	}
+	if r.RateLimit5m == 0 {
+		r.RateLimit5m = DefaultRequesterRateLimit5m
+	}
+	if r.RateLimit24h == 0 {
+		r.RateLimit24h = DefaultRequesterRateLimit24h
+	}
+	seen := map[string]bool{}
+	cleaned := make([]string, 0, len(r.AllowedDomains))
+	for _, raw := range r.AllowedDomains {
+		d := strings.ToLower(strings.TrimSpace(raw))
+		d = strings.TrimPrefix(d, "@")
+		if d == "" || seen[d] {
+			continue
+		}
+		seen[d] = true
+		cleaned = append(cleaned, d)
+	}
+	r.AllowedDomains = cleaned
+}
+
+func (r *RequesterAccessSettings) Validate() error {
+	r.Normalize()
+	switch r.Mode {
+	case RequesterAccessInviteOnly, RequesterAccessOpenChannels, RequesterAccessEmailDomainOTP:
+	default:
+		return errors.New("Неизвестный режим доступа заявителей")
+	}
+	if r.RateLimit5m < 1 || r.RateLimit5m > 200 || r.RateLimit24h < 1 || r.RateLimit24h > 2000 || r.RateLimit24h < r.RateLimit5m {
+		return errors.New("Проверьте лимиты частоты обращений заявителей (за 5 минут и за сутки)")
+	}
+	if len(r.AllowedDomains) > 100 {
+		return errors.New("Слишком много разрешённых доменов (максимум 100)")
+	}
+	for _, d := range r.AllowedDomains {
+		if len(d) > 253 || !domainPattern.MatchString(d) {
+			return fmt.Errorf("Некорректный домен почты: %s", d)
+		}
+	}
+	if r.Mode == RequesterAccessEmailDomainOTP && len(r.AllowedDomains) == 0 {
+		return errors.New("Для режима подтверждения по корпоративной почте укажите хотя бы один разрешённый домен")
+	}
+	return nil
+}
+
 type PlatformConfig struct {
-	Process        ProcessSettings `json:"process"`
-	AI             AIPolicy        `json:"ai"`
-	Revision       int64           `json:"revision"`
-	Name           string          `json:"name"`
-	Description    string          `json:"description"`
-	Industry       string          `json:"industry"`
-	Timezone       string          `json:"timezone"`
-	ContactEmail   string          `json:"contact_email"`
-	Calendar       Calendar        `json:"calendar"`
-	Economics      Economics       `json:"economics"`
-	SLA            SLAPolicy       `json:"sla"`
-	ClosureReasons []Choice        `json:"closure_reasons"`
+	Process         ProcessSettings         `json:"process"`
+	AI              AIPolicy                `json:"ai"`
+	RequesterAccess RequesterAccessSettings `json:"requester_access"`
+	Revision        int64                   `json:"revision"`
+	Name            string                  `json:"name"`
+	Description     string                  `json:"description"`
+	Industry        string                  `json:"industry"`
+	Timezone        string                  `json:"timezone"`
+	ContactEmail    string                  `json:"contact_email"`
+	Calendar        Calendar                `json:"calendar"`
+	Economics       Economics               `json:"economics"`
+	SLA             SLAPolicy               `json:"sla"`
+	ClosureReasons  []Choice                `json:"closure_reasons"`
 }
 
 func DefaultPlatformConfig() PlatformConfig {
-	return PlatformConfig{Timezone: "Europe/Moscow", Calendar: Calendar{Days: []int{1, 2, 3, 4, 5}, Start: "09:00", End: "18:00", Holidays: []string{}},
-		Economics: Economics{Currency: "RUB", BaselineMinutes: 10, DepartmentRates: map[string]float64{}}, SLA: SLAPolicy{Clock: "business"},
-		ClosureReasons: []Choice{{"solved", "Вопрос решён"}, {"duplicate", "Дубликат обращения"}, {"cancelled", "Отменено сотрудником"}, {"no_response", "Нет ответа сотрудника"}, {"out_of_scope", "Вне зоны поддержки"}, {"other", "Другая причина"}}}
+	return PlatformConfig{
+		RequesterAccess: DefaultRequesterAccessSettings(),
+		Timezone:        "Europe/Moscow",
+		Calendar:        Calendar{Days: []int{1, 2, 3, 4, 5}, Start: "09:00", End: "18:00", Holidays: []string{}},
+		Economics:       Economics{Currency: "RUB", BaselineMinutes: 10, DepartmentRates: map[string]float64{}},
+		SLA:             SLAPolicy{Clock: "business"},
+		ClosureReasons:  []Choice{{"solved", "Вопрос решён"}, {"duplicate", "Дубликат обращения"}, {"cancelled", "Отменено сотрудником"}, {"no_response", "Нет ответа сотрудника"}, {"out_of_scope", "Вне зоны поддержки"}, {"other", "Другая причина"}},
+	}
 }
 
 var configID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
@@ -68,6 +150,9 @@ func (c *PlatformConfig) Validate() error {
 		return err
 	}
 	if err := c.AI.Validate(); err != nil {
+		return err
+	}
+	if err := c.RequesterAccess.Validate(); err != nil {
 		return err
 	}
 	c.Name = strings.TrimSpace(c.Name)
@@ -137,7 +222,8 @@ func LoadPlatform(ctx context.Context, db *pgxpool.Pool, tenant string) (Platfor
 	c := DefaultPlatformConfig()
 	var raw []byte
 	var revision int64
-	err := db.QueryRow(ctx, `SELECT platform_config,platform_revision FROM app_settings WHERE tenant_id=$1 AND id=TRUE`, tenant).Scan(&raw, &revision)
+	var dbAccessMode string
+	err := db.QueryRow(ctx, `SELECT platform_config,platform_revision,COALESCE(NULLIF(requester_access_mode,''),'invite_only') FROM app_settings WHERE tenant_id=$1 AND id=TRUE`, tenant).Scan(&raw, &revision, &dbAccessMode)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return c, err
 	}
@@ -146,6 +232,10 @@ func LoadPlatform(ctx context.Context, db *pgxpool.Pool, tenant string) (Platfor
 			return c, fmt.Errorf("decode organization config: %w", err)
 		}
 	}
+	if strings.TrimSpace(c.RequesterAccess.Mode) == "" && strings.TrimSpace(dbAccessMode) != "" {
+		c.RequesterAccess.Mode = dbAccessMode
+	}
+	c.RequesterAccess.Normalize()
 	c.Revision = revision
 	// Workspace name is the existing source of truth and stays compatible with login/profile.
 	var name string

@@ -57,6 +57,7 @@ type WorkspaceSummary struct {
 	DailyAILimit     int        `json:"daily_ai_limit"`
 	MonthlyBudgetRub int64      `json:"monthly_budget_rub"`
 	TicketsTotal     int64      `json:"tickets_total"`
+	TicketsLast30d   int64      `json:"tickets_last_30d"`
 	TicketsOpen      int64      `json:"tickets_open"`
 	ActiveUsers      int64      `json:"active_users"`
 	AICallsToday     int64      `json:"ai_calls_today"`

@@ -34,6 +34,9 @@ type TicketsHandler struct {
 	reportSem           chan struct{}
 	bgCtx               context.Context
 	structuredGenerator func(context.Context, string, string) (string, bool, error)
+	requesterLimiter    *security.RequesterRateLimiter
+	otpSender           func(ctx context.Context, tenant, to, orgName, code string) error
+	nowFn               func() time.Time
 	db                  *pgxpool.Pool
 	logger              *slog.Logger
 	analyzer            *analyzer.Analyzer
@@ -44,7 +47,13 @@ type TicketsHandler struct {
 }
 
 func NewTicketsHandler(db *pgxpool.Pool, logger *slog.Logger, ticketAnalyzer *analyzer.Analyzer, dispatchers ...*channels.Dispatcher) *TicketsHandler {
-	handler := &TicketsHandler{db: db, logger: logger, analyzer: ticketAnalyzer, reportSem: make(chan struct{}, 2)}
+	handler := &TicketsHandler{
+		db:               db,
+		logger:           logger,
+		analyzer:         ticketAnalyzer,
+		reportSem:        make(chan struct{}, 2),
+		requesterLimiter: security.NewRequesterRateLimiter(),
+	}
 	if db != nil {
 		handler.creationSlots = make(chan struct{}, max(1, int(db.Config().MaxConns)/2))
 	}
@@ -427,6 +436,7 @@ func (h *TicketsHandler) IngestMessage(ctx context.Context, request models.Inges
 	}
 	request.Channel = strings.ToLower(strings.TrimSpace(request.Channel))
 	botTenant := ""
+	requesterProfileID := ""
 	if request.Channel == "bot" && security.BotSenderChannel(request.Sender) != "" {
 		botTenant = security.TenantID(ctx)
 		var err error
@@ -436,6 +446,31 @@ func (h *TicketsHandler) IngestMessage(ctx context.Context, request models.Inges
 		}
 		if err = security.CheckWorkspaceActive(ctx, h.db, security.TenantID(ctx)); err != nil {
 			return channels.IngestResult{}, err
+		}
+		platformCfg, cfgErr := settings.LoadPlatform(ctx, h.db, security.TenantID(ctx))
+		if cfgErr == nil {
+			platformCfg.RequesterAccess.Normalize()
+			mode := platformCfg.RequesterAccess.Mode
+			chName := security.BotSenderChannel(request.Sender)
+			if mode == settings.RequesterAccessOpenChannels || mode == settings.RequesterAccessEmailDomainOTP {
+				if err := h.checkRequesterRateLimit(security.TenantID(ctx), chName+":"+request.Sender, platformCfg.RequesterAccess); err != nil {
+					return channels.IngestResult{}, err
+				}
+				if security.RequesterID(ctx) == "" {
+					switch mode {
+					case settings.RequesterAccessOpenChannels:
+						if pid, pErr := h.upsertRequesterProfile(ctx, h.db, security.TenantID(ctx), chName, request.Sender, "", request.Sender); pErr == nil {
+							requesterProfileID = pid
+						}
+					case settings.RequesterAccessEmailDomainOTP:
+						pid, verifiedEmail, ok := h.lookupRequesterProfile(ctx, security.TenantID(ctx), chName, request.Sender)
+						if !ok || verifiedEmail == "" {
+							return channels.IngestResult{}, security.ErrRequesterVerificationNeeded
+						}
+						requesterProfileID = pid
+					}
+				}
+			}
 		}
 	}
 	if request.Intake != nil {
@@ -494,11 +529,26 @@ func (h *TicketsHandler) IngestMessage(ctx context.Context, request models.Inges
 		return h.ingestResult(ctx, *gate.existing), nil
 	}
 	channels.LogIncoming(h.logger, request.Channel, request.Sender)
+	tenant := security.TenantID(ctx)
+	var assetCtx *resolvedAssetContext
+	assetID := strings.TrimSpace(request.AssetID)
+	assetSnapshot := []byte("{}")
+	if assetID != "" {
+		resolved, assetErr := h.resolveActiveAssetForTenant(ctx, gate.query, tenant, assetID)
+		if assetErr != nil {
+			return channels.IngestResult{}, fmt.Errorf("asset unavailable: %w", assetErr)
+		}
+		assetCtx = resolved
+		assetSnapshot = resolved.Snapshot
+	}
 	rawText := strings.TrimSpace(strings.Join([]string{request.Subject, request.Message}, "\n"))
+	rawText = appendAssetContextToText(rawText, assetCtx)
 	analysis := h.analyzer.AnalyzeWithSender(ctx, rawText, request.Sender)
+	if assetCtx != nil && assetCtx.RoutingCode != "" && (strings.EqualFold(analysis.Department, "Unassigned") || strings.EqualFold(analysis.Department, "General") || analysis.Department == "") {
+		analysis.Department = assetCtx.RoutingCode
+	}
 	analysis.AutoResolve = false // External delivery must not be assumed successful.
 	status := initialTicketStatus(analysis)
-	tenant := security.TenantID(ctx)
 	if err := gate.beginWrite(ctx); err != nil {
 		return channels.IngestResult{}, err
 	}
@@ -511,16 +561,21 @@ func (h *TicketsHandler) IngestMessage(ctx context.Context, request models.Inges
 	} else {
 		subject = strings.Join(strings.Fields(strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ").Replace(security.MaskPII(subject).MaskedText)), " ")
 	}
-	const query = `INSERT INTO tickets (tenant_id,user_email, channel, subject, callback_url, raw_text, department, priority, extracted_summary, rag_answer, pii_masked_count, pii_masked_types, status,requester_id,bot_tenant_id,form_snapshot,ai_trace)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,$14,$15,COALESCE((SELECT jsonb_set(jsonb_set(definition,'{revision}',to_jsonb(revision)),'{fields}',COALESCE((SELECT jsonb_agg(jsonb_set(f,'{required}','false'::jsonb,TRUE)) FROM jsonb_array_elements(COALESCE(definition->'fields','[]'::jsonb)) f),'[]'::jsonb)) FROM organization_ticket_forms WHERE tenant_id=$1),'{"revision":0,"fields":[]}'::jsonb),$16)
-	RETURNING id, user_email, COALESCE(channel, 'web'), COALESCE(subject, ''), COALESCE(callback_url, ''), raw_text, department, priority, extracted_summary, rag_answer, operator_reply, pii_masked_count, pii_masked_types, status, created_at, delivery_status, ai_trace`
+	requesterID := security.RequesterID(ctx)
+	if requesterID == "" && requesterProfileID != "" {
+		requesterID = requesterProfileID
+	}
+	const query = `INSERT INTO tickets (tenant_id,user_email, channel, subject, callback_url, raw_text, department, priority, extracted_summary, rag_answer, pii_masked_count, pii_masked_types, status,requester_id,bot_tenant_id,form_snapshot,asset_id,asset_snapshot,ai_trace)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,$14,$15,COALESCE((SELECT jsonb_set(jsonb_set(definition,'{revision}',to_jsonb(revision)),'{fields}',COALESCE((SELECT jsonb_agg(jsonb_set(f,'{required}','false'::jsonb,TRUE)) FROM jsonb_array_elements(COALESCE(definition->'fields','[]'::jsonb)) f),'[]'::jsonb)) FROM organization_ticket_forms WHERE tenant_id=$1),'{"revision":0,"fields":[]}'::jsonb),$16,$17,$18)
+	RETURNING id, user_email, COALESCE(channel, 'web'), COALESCE(subject, ''), COALESCE(callback_url, ''), raw_text, department, priority, extracted_summary, rag_answer, operator_reply, pii_masked_count, pii_masked_types, status, created_at, delivery_status, COALESCE(asset_id, ''), asset_snapshot, ai_trace`
 	var ticket models.Ticket
-	var traceRaw []byte
-	err = gate.query.QueryRow(ctx, query, tenant, request.Sender, request.Channel, subject, request.CallbackURL, rawText, analysis.Department, analysis.Priority, analysis.ExtractedSummary, analysis.RAGAnswer, analysis.PIIMaskedCount, analysis.PIIMaskedTypes, status, security.RequesterID(ctx), botTenant, marshalAITrace(analysis.Trace)).Scan(
-		&ticket.ID, &ticket.UserEmail, &ticket.Channel, &ticket.Subject, &ticket.CallbackURL, &ticket.RawText, &ticket.Department, &ticket.Priority, &ticket.ExtractedSummary, &ticket.RAGAnswer, &ticket.OperatorReply, &ticket.PIIMaskedCount, &ticket.PIIMaskedTypes, &ticket.Status, &ticket.CreatedAt, &ticket.DeliveryStatus, &traceRaw)
+	var assetRaw, traceRaw []byte
+	err = gate.query.QueryRow(ctx, query, tenant, request.Sender, request.Channel, subject, request.CallbackURL, rawText, analysis.Department, analysis.Priority, analysis.ExtractedSummary, analysis.RAGAnswer, analysis.PIIMaskedCount, analysis.PIIMaskedTypes, status, requesterID, botTenant, assetID, assetSnapshot, marshalAITrace(analysis.Trace)).Scan(
+		&ticket.ID, &ticket.UserEmail, &ticket.Channel, &ticket.Subject, &ticket.CallbackURL, &ticket.RawText, &ticket.Department, &ticket.Priority, &ticket.ExtractedSummary, &ticket.RAGAnswer, &ticket.OperatorReply, &ticket.PIIMaskedCount, &ticket.PIIMaskedTypes, &ticket.Status, &ticket.CreatedAt, &ticket.DeliveryStatus, &ticket.AssetID, &assetRaw, &traceRaw)
 	if err != nil {
 		return channels.IngestResult{}, err
 	}
+	ticket.Asset = parseTicketAsset(assetRaw)
 	if len(traceRaw) > 0 {
 		ticket.AITrace = json.RawMessage(traceRaw)
 	}

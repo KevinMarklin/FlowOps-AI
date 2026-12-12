@@ -25,6 +25,20 @@ func scanBotTicket(row interface{ Scan(...any) error }) (models.Ticket, error) {
 	return ticket, err
 }
 
+func (h *TicketsHandler) resolveBotRequesterID(ctx context.Context, sender string) string {
+	if reqID := security.RequesterID(ctx); reqID != "" {
+		return reqID
+	}
+	ch := security.BotSenderChannel(sender)
+	if ch == "" {
+		return ""
+	}
+	if pid, _, ok := h.lookupRequesterProfile(ctx, security.TenantID(ctx), ch, sender); ok {
+		return pid
+	}
+	return ""
+}
+
 func (h *TicketsHandler) BotTickets(ctx context.Context, sender string, before int) ([]models.Ticket, error) {
 	if security.BotSenderChannel(sender) == "" || before < 0 {
 		return nil, pgx.ErrNoRows
@@ -33,7 +47,8 @@ func (h *TicketsHandler) BotTickets(ctx context.Context, sender string, before i
 	if err != nil {
 		return nil, err
 	}
-	rows, err := h.db.Query(ctx, `SELECT `+botTicketColumns+` FROM tickets WHERE tenant_id=$1 AND (($4<>'' AND requester_id=$4) OR ($4='' AND channel='bot' AND user_email=$2 AND requester_id='')) AND ($3=0 OR id<$3) ORDER BY id DESC LIMIT 9`, security.TenantID(ctx), sender, before, security.RequesterID(ctx))
+	reqID := h.resolveBotRequesterID(ctx, sender)
+	rows, err := h.db.Query(ctx, `SELECT `+botTicketColumns+` FROM tickets WHERE tenant_id=$1 AND (($4<>'' AND requester_id=$4) OR ($4='' AND channel='bot' AND user_email=$2 AND requester_id='')) AND ($3=0 OR id<$3) ORDER BY id DESC LIMIT 9`, security.TenantID(ctx), sender, before, reqID)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +90,8 @@ func (h *TicketsHandler) BotFeedback(ctx context.Context, sender string, id int,
 		return models.Ticket{}, err
 	}
 	defer tx.Rollback(ctx)
-	ticket, err := scanBotTicket(tx.QueryRow(ctx, `UPDATE tickets SET status=$1 WHERE tenant_id=$2 AND (($5<>'' AND requester_id=$5) OR ($5='' AND channel='bot' AND user_email=$3 AND requester_id='')) AND id=$4 AND status='awaiting_confirmation' AND NULLIF(BTRIM(rag_answer),'') IS NOT NULL AND NULLIF(BTRIM(operator_reply),'') IS NULL RETURNING `+botTicketColumns, status, security.TenantID(ctx), sender, id, security.RequesterID(ctx)))
+	reqID := h.resolveBotRequesterID(ctx, sender)
+	ticket, err := scanBotTicket(tx.QueryRow(ctx, `UPDATE tickets SET status=$1 WHERE tenant_id=$2 AND (($5<>'' AND requester_id=$5) OR ($5='' AND channel='bot' AND user_email=$3 AND requester_id='')) AND id=$4 AND status='awaiting_confirmation' AND NULLIF(BTRIM(rag_answer),'') IS NOT NULL AND NULLIF(BTRIM(operator_reply),'') IS NULL RETURNING `+botTicketColumns, status, security.TenantID(ctx), sender, id, reqID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		_ = tx.Rollback(ctx)
 		current, readErr := h.BotTicket(originalContext, sender, id)

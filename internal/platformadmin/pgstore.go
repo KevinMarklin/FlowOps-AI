@@ -189,6 +189,7 @@ SELECT
 	) AS daily_ai_limit,
 	w.monthly_budget_rub,
 	COALESCE((SELECT COUNT(*) FROM tickets t WHERE t.tenant_id = w.tenant_id), 0) AS tickets_total,
+	COALESCE((SELECT COUNT(*) FROM tickets t WHERE t.tenant_id = w.tenant_id AND t.created_at >= NOW() - INTERVAL '30 days'), 0) AS tickets_last_30d,
 	COALESCE((SELECT COUNT(*) FROM tickets t WHERE t.tenant_id = w.tenant_id AND t.status NOT IN ('closed','auto_resolved','resolved')), 0) AS tickets_open,
 	COALESCE((SELECT COUNT(*) FROM workspace_members m WHERE m.tenant_id = w.tenant_id AND m.is_active = TRUE), 0) AS active_users,
 	COALESCE((SELECT calls FROM organization_ai_usage u WHERE u.tenant_id = w.tenant_id AND u.day = (NOW() AT TIME ZONE 'UTC')::date), 0) AS ai_calls_today,
@@ -203,7 +204,7 @@ func scanWorkspaceSummary(row pgx.Row) (WorkspaceSummary, error) {
 	err := row.Scan(
 		&ws.TenantID, &ws.Name, &ws.OrganizationType, &ws.Status, &ws.PilotStage,
 		&ws.PilotStartedAt, &ws.PilotEndsAt, &ws.DailyAILimit, &ws.MonthlyBudgetRub,
-		&ws.TicketsTotal, &ws.TicketsOpen, &ws.ActiveUsers, &ws.AICallsToday, &ws.AICallsTotal,
+		&ws.TicketsTotal, &ws.TicketsLast30d, &ws.TicketsOpen, &ws.ActiveUsers, &ws.AICallsToday, &ws.AICallsTotal,
 		&ws.CreatedAt,
 	)
 	return ws, err

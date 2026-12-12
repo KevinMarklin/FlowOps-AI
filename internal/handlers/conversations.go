@@ -470,7 +470,10 @@ func (h *TicketsHandler) botDialogueActor(ctx context.Context, sender string) (c
 		return ctx, dialogueActor{}, pgx.ErrNoRows
 	}
 	ctx, err := security.BotContext(ctx, h.db, sender)
-	return ctx, dialogueActor{id: security.RequesterID(ctx), sender: sender}, err
+	if err != nil {
+		return ctx, dialogueActor{}, err
+	}
+	return ctx, dialogueActor{id: h.resolveBotRequesterID(ctx, sender), sender: sender}, nil
 }
 
 func (h *TicketsHandler) BotActivate(ctx context.Context, sender string, id int) error {

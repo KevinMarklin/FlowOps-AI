@@ -39,6 +39,24 @@ func (d *TenantDispatcher) Dispatch(ctx context.Context, tenant, channel, sender
 	return NewDispatcher(config).Dispatch(ctx, channel, sender, ticketID, originalSubject, originalMessage, reply)
 }
 
+func (d *TenantDispatcher) SendOTPEmail(ctx context.Context, tenant, to, orgName, code string) error {
+	if d == nil || d.load == nil {
+		return fmt.Errorf("otp sender unavailable")
+	}
+	config, err := d.load(ctx, tenant)
+	if err != nil {
+		return fmt.Errorf("load tenant channel configuration: %w", err)
+	}
+	return SendOTPEmail(ctx, config, to, orgName, code)
+}
+
+func (d *Dispatcher) SendOTPEmail(ctx context.Context, to, orgName, code string) error {
+	if d == nil {
+		return fmt.Errorf("otp sender unavailable")
+	}
+	return SendOTPEmail(ctx, d.config, to, orgName, code)
+}
+
 func (d *TenantDispatcher) EnabledChannels(ctx context.Context, tenant string) []string {
 	if d == nil || d.load == nil {
 		return []string{"Web"}

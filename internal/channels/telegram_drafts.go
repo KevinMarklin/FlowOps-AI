@@ -2,11 +2,18 @@ package channels
 
 import "time"
 
+type otpPending struct {
+	email   string
+	expires time.Time
+}
+
 // Each polling worker owns its own state: chats from different bots never share
 // a draft. Restart/expiry closes the draft instead of ingesting unexpected text.
 type telegramDrafts struct {
 	chats   map[int64]time.Time
 	lookups map[int64]time.Time
+	assets  map[int64]string
+	otp     map[int64]otpPending
 	intake  *intakeDrafts
 }
 
@@ -14,13 +21,52 @@ func newTelegramDrafts() *telegramDrafts {
 	return &telegramDrafts{
 		chats:   make(map[int64]time.Time),
 		lookups: make(map[int64]time.Time),
+		assets:  make(map[int64]string),
+		otp:     make(map[int64]otpPending),
 		intake:  newIntakeDrafts(),
 	}
 }
 func (d *telegramDrafts) close(chat int64) {
 	delete(d.chats, chat)
 	delete(d.lookups, chat)
+	delete(d.assets, chat)
 	d.intake.close(chat)
+}
+func (d *telegramDrafts) setAsset(chat int64, assetID string) {
+	if assetID == "" {
+		delete(d.assets, chat)
+		return
+	}
+	if d.assets == nil {
+		d.assets = make(map[int64]string)
+	}
+	d.assets[chat] = assetID
+}
+func (d *telegramDrafts) asset(chat int64) string {
+	if d.assets == nil {
+		return ""
+	}
+	return d.assets[chat]
+}
+func (d *telegramDrafts) openOTP(chat int64, email string) {
+	if d.otp == nil {
+		d.otp = make(map[int64]otpPending)
+	}
+	d.otp[chat] = otpPending{email: email, expires: time.Now().Add(15 * time.Minute)}
+}
+func (d *telegramDrafts) pendingOTP(chat int64) (string, bool) {
+	if d.otp == nil {
+		return "", false
+	}
+	entry, ok := d.otp[chat]
+	if !ok || !time.Now().Before(entry.expires) {
+		delete(d.otp, chat)
+		return "", false
+	}
+	return entry.email, true
+}
+func (d *telegramDrafts) clearOTP(chat int64) {
+	delete(d.otp, chat)
 }
 func (d *telegramDrafts) openLookup(chat int64) {
 	d.lookups[chat] = time.Now().Add(10 * time.Minute)

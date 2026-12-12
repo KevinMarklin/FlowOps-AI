@@ -480,19 +480,63 @@
     finally { button.disabled = false; }
   }
 
+  let openWorkspaceSignup = true;
+
+  function applyWorkspaceSignupPolicy(openSignup) {
+    openWorkspaceSignup = openSignup !== false;
+    const group = $('#workspace-provisioning-key-group');
+    const keyInput = $('#workspace-provisioning-key');
+    const note = $('#workspace-template-note');
+    if (group) group.hidden = openWorkspaceSignup;
+    if (keyInput) {
+      keyInput.required = !openWorkspaceSignup;
+      if (openWorkspaceSignup) {
+        keyInput.value = '';
+        keyInput.removeAttribute('aria-invalid');
+      }
+    }
+    if (note) {
+      note.textContent = openWorkspaceSignup
+        ? 'Создадим отделы и стартовые памятки для выбранной сферы. Адаптируйте их под свои правила в базе знаний.'
+        : 'Тип организации, стадия пилота и дневной лимит ИИ будут применены автоматически из ключа активации.';
+    }
+  }
+
+  function workspaceSignupErrorMessage(status, serverMessage) {
+    const msg = String(serverMessage || '').trim();
+    if (msg) return msg;
+    if (status === 403) return 'Ключ активации не найден, отозван или срок его действия истёк.';
+    if (status === 409) return 'Этот ключ активации уже был использован.';
+    if (status === 429) return 'Слишком много попыток регистрации. Повторите через минуту.';
+    return 'Не удалось создать пространство. Повторите попытку.';
+  }
+
   async function createWorkspace(event) {
     event.preventDefault();
     const name = $('#workspace-name')?.value.trim() || '';
     const result = $('#workspace-result');
     if (!name || !result) return;
+    const keyInput = $('#workspace-provisioning-key');
+    const provisioningKey = keyInput?.value.trim() || '';
+    if (!openWorkspaceSignup && !provisioningKey) {
+      result.hidden = false;
+      result.classList?.add('workspace-result-error');
+      result.setAttribute?.('role', 'alert');
+      result.textContent = 'Введите одноразовый ключ активации организации.';
+      keyInput?.setAttribute?.('aria-invalid', 'true');
+      keyInput?.focus?.();
+      return;
+    }
     const button = $('#workspace-submit');
     if (button?.disabled) return;
     if (button) button.disabled = true;
     result.hidden = false;
+    result.classList?.remove('workspace-result-error');
+    result.setAttribute?.('role', 'status');
     result.textContent = 'Создаём рабочее пространство…';
+    keyInput?.removeAttribute?.('aria-invalid');
     try {
       const payload = { name, organization_type: $('#workspace-type').value };
-      const provisioningKey = $('#workspace-provisioning-key')?.value.trim() || '';
       if (provisioningKey) payload.provisioning_key = provisioningKey;
       const response = await fetch('/api/v1/workspaces', {
         method: 'POST',
@@ -501,11 +545,19 @@
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error(data.error || 'Не удалось создать пространство. Повторите попытку.');
+        if ((response.status === 403 || response.status === 409) && keyInput) {
+          keyInput.setAttribute?.('aria-invalid', 'true');
+          keyInput.focus?.();
+        }
+        throw new Error(workspaceSignupErrorMessage(response.status, data.error));
       }
       const token = data.token || data.key || data.operator_token;
       if (!token) {
         throw new Error('Пространство создано, но сервер не вернул токен.');
+      }
+      if (keyInput) {
+        keyInput.value = '';
+        keyInput.removeAttribute?.('aria-invalid');
       }
       const tokenField = $('#operator-token');
       if (tokenField) tokenField.value = token;
@@ -530,6 +582,8 @@
       const error = $('#auth-error');
       if (error) error.hidden = true;
     } catch (error) {
+      result.classList?.add('workspace-result-error');
+      result.setAttribute?.('role', 'alert');
       result.textContent = error.message;
     } finally {
       if (button) button.disabled = false;
@@ -2267,6 +2321,7 @@
     on($('#login-email'), 'input', resetCompanyChoice);
     on($('#login-password'), 'input', resetCompanyChoice);
     on($('#workspace-form'), 'submit', createWorkspace);
+    on($('#workspace-provisioning-key'), 'input', event => event.currentTarget.removeAttribute('aria-invalid'));
     on($('#toggle-token'), 'click', () => {
       const field = $('#operator-token');
       if (!field) return;
@@ -2517,7 +2572,7 @@
     return restoreSession(user || null);
   }
 
-  window.FlowOpsSupport={originalRequestText,csrfToken,currentUser:()=>state.user,switchDemoSession,departments:()=>({...departments}),departmentCodes:()=>[...(state.departmentCodes||Object.keys(defaultDepartments).filter(k=>k!=='Unassigned'))],departmentLabel,channelLabel,ticketUpdated:(id,patch)=>{
+  window.FlowOpsSupport={originalRequestText,csrfToken,currentUser:()=>state.user,switchDemoSession,applyWorkspaceSignupPolicy,departments:()=>({...departments}),departmentCodes:()=>[...(state.departmentCodes||Object.keys(defaultDepartments).filter(k=>k!=='Unassigned'))],departmentLabel,channelLabel,ticketUpdated:(id,patch)=>{
     if(patch?.workflow_status && location.pathname===`/tickets/${id}`) renderTicketRoute();
     loadOperator(true);
   },can:permission=>!state.user?.permissions||state.user.permissions.includes(permission),closureReasons:()=>Object.entries(closureReasonLabels).filter(([id])=>id!=='unspecified'),departmentsChanged:applyDepartments,organizationChanged:c=>{

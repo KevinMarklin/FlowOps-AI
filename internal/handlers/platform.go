@@ -91,7 +91,7 @@ func (h *IntegrationsHandler) OrganizationConfig(w http.ResponseWriter, r *http.
 		return
 	}
 	raw, _ := json.Marshal(c)
-	tag, err := tx.Exec(ctx, `UPDATE app_settings SET platform_config=$2,platform_revision=platform_revision+1 WHERE tenant_id=$1 AND platform_revision=$3`, tenant, raw, c.Revision)
+	tag, err := tx.Exec(ctx, `UPDATE app_settings SET platform_config=$2,requester_access_mode=$3,platform_revision=platform_revision+1 WHERE tenant_id=$1 AND platform_revision=$4`, tenant, raw, c.RequesterAccess.Mode, c.Revision)
 	if err != nil {
 		writeError(w, 503, "Не удалось сохранить настройки")
 		return
@@ -133,6 +133,7 @@ func (h *IntegrationsHandler) OrganizationPublic(w http.ResponseWriter, r *http.
 
 func normalizePlatformConfig(in settings.PlatformConfig) settings.PlatformConfig {
 	out := in
+	out.RequesterAccess.Normalize()
 	if len(out.Calendar.Days) == 0 {
 		out.Calendar.Days = []int{}
 	}

@@ -160,6 +160,11 @@
 | PUT | `/api/v1/assets/{id}` | Объекты, контекст и QR |
 | GET | `/api/v1/assets/{id}/context` | Объекты, контекст и QR |
 | GET | `/api/v1/assets/{id}/qr` | Объекты, контекст и QR |
+| GET | `/api/v1/public/assets/{id}` | Публичный контекст QR-объекта для бесшовной подачи |
+| POST | `/api/v1/public/assets/{id}/otp/request` | Запрос 6-значного OTP на корпоративную почту (QR) |
+| POST | `/api/v1/public/assets/{id}/otp/verify` | Подтверждение 6-значного OTP для QR-подачи |
+| POST | `/api/v1/public/assets/{id}/tickets` | Бесшовное создание обращения по QR-объекту (с фото до 5 МБ) |
+| GET | `/api/v1/public/tickets/{token}` | Безопасный просмотр статуса заявки по одноразовому токену |
 | GET | `/api/v1/workflows` | Определения/запуски процессов |
 | POST | `/api/v1/workflows/draft` | Генерация черновика без сохранения и запуска |
 | POST | `/api/v1/workflows` | Определения/запуски процессов |

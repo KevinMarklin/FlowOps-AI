@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"flowops-ai/internal/cryptobox"
@@ -214,6 +215,7 @@ func TestSuperAdminAuthTOTPCookieCSRFWorkspacesKeysAuditAndHealth(t *testing.T) 
 		DailyAILimit:     150,
 		MonthlyBudgetRub: 50000,
 		TicketsTotal:     42,
+		TicketsLast30d:   19,
 		TicketsOpen:      7,
 		ActiveUsers:      12,
 		AICallsToday:     18,
@@ -269,7 +271,7 @@ func TestSuperAdminAuthTOTPCookieCSRFWorkspacesKeysAuditAndHealth(t *testing.T) 
 			t.Fatalf("GET /workspaces leaked forbidden field %q in %s", forbidden, wsBody)
 		}
 	}
-	if !strings.Contains(wsBody, `"tickets_total":42`) || !strings.Contains(wsBody, `"ai_calls_today":18`) {
+	if !strings.Contains(wsBody, `"tickets_total":42`) || !strings.Contains(wsBody, `"tickets_last_30d":19`) || !strings.Contains(wsBody, `"ai_calls_today":18`) {
 		t.Fatalf("GET /workspaces missing expected aggregates: %s", wsBody)
 	}
 
@@ -529,5 +531,87 @@ func TestSuperAdminLoginRateLimit(t *testing.T) {
 	recovered := doSuperAdminLogin(t, h, "10.100.0.5:40003", "superadmin@platform.local", "SuperAdminPass!2026", freshCode)
 	if recovered.Code != http.StatusOK {
 		t.Fatalf("login after rate-limit window reset: expected 200, got %d body=%s", recovered.Code, recovered.Body.String())
+	}
+}
+
+func TestSuperAdminHTMLAndAssetsCIDRIsolation(t *testing.T) {
+	brandFS := fstest.MapFS{
+		"flowops-mark.png":    &fstest.MapFile{Data: []byte("\x89PNG\r\n\x1a\nfake")},
+		"fonts/golos-400.ttf": &fstest.MapFile{Data: []byte("fake-ttf-400")},
+	}
+	assetChecks := []struct {
+		path        string
+		contentType string
+		contains    string
+	}{
+		{"/platform-admin", "text/html", "sa-login-form"},
+		{"/platform-admin/", "text/html", "Панель суперадминистратора"},
+		{"/platform-admin/assets/platform-admin.css", "text/css", "--blue-dark: #075b65"},
+		{"/platform-admin/assets/platform-admin.js", "application/javascript", "X-Platform-CSRF-Token"},
+		{"/platform-admin/assets/theme.js", "application/javascript", "flowops_theme"},
+		{"/platform-admin/assets/flowops-mark.png", "image/png", "PNG"},
+		{"/platform-admin/assets/fonts/golos-400.ttf", "font/ttf", "fake-ttf-400"},
+	}
+
+	// 1. When FLOWOPS_SUPERADMIN_ENABLED=false, HTML and ALL assets MUST return 404.
+	disabledHandler, _, _ := setupTestSuperAdmin(t, false, DefaultAllowCIDRs)
+	disabledHandler.WithBrandAssets(brandFS)
+	for _, tc := range assetChecks {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		req.RemoteAddr = "127.0.0.1:41234"
+		rec := httptest.NewRecorder()
+		disabledHandler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("disabled %s: expected 404, got %d", tc.path, rec.Code)
+		}
+	}
+
+	// 2. When enabled, disallowed IPs (and spoofed XFF) MUST receive 404 on HTML and ALL assets.
+	enabledHandler, _, _ := setupTestSuperAdmin(t, true, "10.100.0.0/24,127.0.0.1/32")
+	enabledHandler.WithBrandAssets(brandFS)
+	for _, tc := range assetChecks {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		req.RemoteAddr = "198.51.100.77:51234"
+		req.Header.Set("X-Forwarded-For", "127.0.0.1")
+		rec := httptest.NewRecorder()
+		enabledHandler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("disallowed IP %s: expected 404, got %d", tc.path, rec.Code)
+		}
+	}
+
+	// 3. Allowed VPN CIDR receives 200 with exact Content-Type and Cache-Control: no-store.
+	for _, tc := range assetChecks {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		req.RemoteAddr = "10.100.0.15:51234"
+		rec := httptest.NewRecorder()
+		enabledHandler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("allowed IP %s: expected 200, got %d body=%s", tc.path, rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Header().Get("Content-Type"), tc.contentType) {
+			t.Fatalf("allowed IP %s: expected Content-Type %q, got %q", tc.path, tc.contentType, rec.Header().Get("Content-Type"))
+		}
+		if rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("allowed IP %s: expected Cache-Control no-store, got %q", tc.path, rec.Header().Get("Cache-Control"))
+		}
+		if !strings.Contains(rec.Body.String(), tc.contains) {
+			t.Fatalf("allowed IP %s: response missing %q", tc.path, tc.contains)
+		}
+	}
+
+	// 4. Path traversal and unknown asset paths MUST return 404 even from allowed IP.
+	for _, badPath := range []string{
+		"/platform-admin/assets/../handler.go",
+		"/platform-admin/assets/unknown.js",
+		"/platform-admin/nonexistent",
+	} {
+		req := httptest.NewRequest(http.MethodGet, badPath, nil)
+		req.RemoteAddr = "10.100.0.15:51235"
+		rec := httptest.NewRecorder()
+		enabledHandler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("bad asset path %s: expected 404, got %d", badPath, rec.Code)
+		}
 	}
 }

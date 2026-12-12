@@ -645,6 +645,67 @@ func sendEmail(ctx context.Context, cfg Config, to, subject string, ticketID int
 	return client.Quit()
 }
 
+// SendOTPEmail sends a 6-digit verification code to a requester's corporate email
+// using the tenant's configured SMTP transport.
+func SendOTPEmail(ctx context.Context, cfg Config, to, orgName, code string) error {
+	if strings.TrimSpace(cfg.MailSMTPHost) == "" || strings.TrimSpace(cfg.MailUser) == "" {
+		return security.ErrOTPSenderNotConfigured
+	}
+	if strings.ContainsAny(to+cfg.MailUser+cfg.MailPassword+cfg.MailSMTPHost+orgName+code, "\r\n\x00") {
+		return errors.New("email parameters contain invalid control characters")
+	}
+	address, err := mail.ParseAddress(strings.TrimSpace(to))
+	if err != nil {
+		return err
+	}
+	conn, cleanup, err := dialMail(ctx, cfg.MailSMTPHost)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	client, err := smtp.NewClient(conn, hostName(cfg.MailSMTPHost))
+	if err != nil {
+		conn.Close()
+		return err
+	}
+	defer client.Close()
+	if cfg.MailUser != "" {
+		if err := client.Auth(smtp.PlainAuth("", cfg.MailUser, cfg.MailPassword, hostName(cfg.MailSMTPHost))); err != nil {
+			return err
+		}
+	}
+	from, err := mail.ParseAddress(cfg.MailUser)
+	if err != nil {
+		from = &mail.Address{Address: cfg.MailUser}
+	}
+	if err := client.Mail(from.Address); err != nil {
+		return err
+	}
+	if err := client.Rcpt(address.Address); err != nil {
+		return err
+	}
+	writer, err := client.Data()
+	if err != nil {
+		return err
+	}
+	title := strings.TrimSpace(orgName)
+	if title == "" {
+		title = "FlowOps AI"
+	}
+	subject := fmt.Sprintf("Код подтверждения для службы поддержки (%s)", title)
+	encodedSubject := mime.QEncoding.Encode("UTF-8", subject)
+	bodyText := fmt.Sprintf("Здравствуйте!\n\nВаш одноразовый код подтверждения корпоративной почты для службы поддержки «%s»: %s\n\nКод действует 10 минут. Никому не сообщайте этот код.\nЕсли вы не запрашивали подтверждение, просто проигнорируйте это письмо.\n", title, code)
+	message := "From: " + from.String() + "\r\nTo: " + address.String() + "\r\nSubject: " + encodedSubject + "\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=\"UTF-8\"\r\nContent-Transfer-Encoding: base64\r\n\r\n" + base64.StdEncoding.EncodeToString([]byte(bodyText)) + "\r\n"
+	if _, err := io.WriteString(writer, message); err != nil {
+		writer.Close()
+		return err
+	}
+	if err := writer.Close(); err != nil {
+		return err
+	}
+	return client.Quit()
+}
+
 // ReadSlice prevents an unterminated protocol line from allocating without limit.
 func readIMAPLine(reader *bufio.Reader) (string, error) {
 	var line []byte

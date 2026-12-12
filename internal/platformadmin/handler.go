@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"mime"
 	"net/http"
 	"net/url"
@@ -53,6 +54,7 @@ type Handler struct {
 	store          Store
 	cfg            Config
 	providerStatus ProviderStatusFunc
+	brandAssets    fs.FS
 	nowFunc        func() time.Time
 	mux            *http.ServeMux
 
@@ -99,12 +101,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Pragma", "no-cache")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 
-	// Reject any path outside the documented /platform-admin/api/* surface with 404.
-	if !strings.HasPrefix(r.URL.Path, "/platform-admin/api/") {
-		http.NotFound(w, r)
+	// Serve embedded SuperAdmin UI & CIDR-gated assets under /platform-admin
+	// and /platform-admin/assets/...; API routes live under /platform-admin/api/.
+	if strings.HasPrefix(r.URL.Path, "/platform-admin/api/") {
+		h.mux.ServeHTTP(w, r)
 		return
 	}
-	h.mux.ServeHTTP(w, r)
+	h.serveUI(w, r)
 }
 
 func (h *Handler) now() time.Time {

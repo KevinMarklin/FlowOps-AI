@@ -37,8 +37,13 @@ func demoModeEnabled() bool {
 
 func (h *PasswordHandler) DemoAccounts(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	openSignup := OpenWorkspaceSignupAllowed()
 	if !demoModeEnabled() {
-		roleJSON(w, http.StatusOK, map[string]any{"enabled": false, "accounts": []DemoAccount{}})
+		roleJSON(w, http.StatusOK, map[string]any{
+			"enabled":               false,
+			"accounts":              []DemoAccount{},
+			"open_workspace_signup": openSignup,
+		})
 		return
 	}
 	rows, err := h.db.Query(r.Context(), `
@@ -82,9 +87,10 @@ LIMIT 20`)
 		return
 	}
 	roleJSON(w, http.StatusOK, map[string]any{
-		"enabled":        true,
-		"workspace_name": workspaceName,
-		"accounts":       accounts,
+		"enabled":               true,
+		"workspace_name":        workspaceName,
+		"accounts":              accounts,
+		"open_workspace_signup": openSignup,
 	})
 }
 

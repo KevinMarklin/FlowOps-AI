@@ -16,6 +16,7 @@ import (
 	"flowops-ai/internal/intake"
 	"flowops-ai/internal/models"
 	"flowops-ai/internal/security"
+	"flowops-ai/internal/settings"
 )
 
 type maxUpdate struct {
@@ -237,6 +238,8 @@ func runMax(ctx context.Context, cfg Config, ingest IngestFunc, logger interface
 	}
 	receipts := newMessageReceipts()
 	lookups := make(map[int64]time.Time)
+	assets := make(map[int64]string)
+	otpPendingMap := make(map[int64]otpPending)
 	var marker int64
 	for ctx.Err() == nil {
 		drafts.purgeExpired()
@@ -275,6 +278,8 @@ func runMax(ctx context.Context, cfg Config, ingest IngestFunc, logger interface
 							if update.Callback != nil {
 								drafts.close(update.Callback.User.UserID)
 								delete(lookups, update.Callback.User.UserID)
+								delete(assets, update.Callback.User.UserID)
+								delete(otpPendingMap, update.Callback.User.UserID)
 							}
 							if err := handleMaxCallback(ctx, cfg, update, service); err != nil {
 								logger.Error("MAX callback failed", "error", "operation failed")
@@ -290,6 +295,8 @@ func runMax(ctx context.Context, cfg Config, ingest IngestFunc, logger interface
 							}
 							drafts.close(userID)
 							delete(lookups, userID)
+							delete(assets, userID)
+							delete(otpPendingMap, userID)
 							chatID := update.ChatID
 							if chatID == 0 {
 								chatID = update.Message.Recipient.ChatID
@@ -314,6 +321,29 @@ func runMax(ctx context.Context, cfg Config, ingest IngestFunc, logger interface
 											}
 										} else {
 											screen = telegramScreen{Text: reply, Buttons: [][]telegramButton{menuButton()}}
+										}
+									}
+								} else if userID != 0 && strings.HasPrefix(payload, "asset_") {
+									if accessSvc, ok := service.(BotRequesterAccess); ok {
+										senderKey := fmt.Sprintf("max:%d", userID)
+										if st, err := accessSvc.BotAccessCheck(ctx, senderKey); err == nil {
+											if st.Suspended {
+												screen = telegramScreen{Text: security.WorkspaceSuspendedReply}
+											} else if assetID, okAsset := parseAssetDeepLink(payload); okAsset {
+												if asset, aErr := accessSvc.BotAssetInfo(ctx, assetID); aErr == nil {
+													if dialogue, ok := service.(EmployeeDialogue); ok {
+														_ = dialogue.BotActivate(ctx, senderKey, 0)
+													}
+													assets[userID] = asset.ID
+													if st.Mode == settings.RequesterAccessEmailDomainOTP && !st.Verified {
+														screen = telegramScreen{Text: fmt.Sprintf("Объект: **%s**\n\nДля подачи обращения подтвердите корпоративную почту (домены: %s). Отправьте ваш email в ответном сообщении.", shortTelegramText(asset.Name, 160), strings.Join(st.AllowedDomains, ", "))}
+													} else {
+														screen = telegramScreen{Text: formatAssetPrompt(asset)}
+													}
+												} else {
+													screen = telegramScreen{Text: "Объект по QR-коду не найден или отключён.", Buttons: [][]telegramButton{menuButton()}}
+												}
+											}
 										}
 									}
 								}
@@ -376,10 +406,72 @@ func runMax(ctx context.Context, cfg Config, ingest IngestFunc, logger interface
 							}
 							continue
 						}
+						if privateUser {
+							if accessSvc, ok := service.(BotRequesterAccess); ok {
+								if st, err := accessSvc.BotAccessCheck(ctx, sender); err == nil {
+									if st.Suspended {
+										drafts.close(userID)
+										delete(assets, userID)
+										delete(otpPendingMap, userID)
+										_ = sendMaxMessage(ctx, cfg, targetType, strconv.FormatInt(targetID, 10), security.WorkspaceSuspendedReply)
+										continue
+									}
+									if assetID, okAsset := parseAssetDeepLink(text); okAsset {
+										drafts.close(userID)
+										delete(lookups, userID)
+										if asset, aErr := accessSvc.BotAssetInfo(ctx, assetID); aErr == nil {
+											if dialogue, ok := service.(EmployeeDialogue); ok {
+												_ = dialogue.BotActivate(ctx, sender, 0)
+											}
+											assets[userID] = asset.ID
+											if st.Mode == settings.RequesterAccessEmailDomainOTP && !st.Verified {
+												_ = sendMaxMessage(ctx, cfg, targetType, strconv.FormatInt(targetID, 10), fmt.Sprintf("Объект: %s\n\nДля подачи обращения подтвердите корпоративную почту (домены: %s). Отправьте ваш email в ответном сообщении.", shortTelegramText(asset.Name, 160), strings.Join(st.AllowedDomains, ", ")))
+											} else {
+												_ = sendMaxMessage(ctx, cfg, targetType, strconv.FormatInt(targetID, 10), formatAssetPrompt(asset))
+											}
+										} else {
+											_ = sendMaxMessage(ctx, cfg, targetType, strconv.FormatInt(targetID, 10), "Объект по QR-коду не найден или отключён.")
+										}
+										continue
+									}
+									if st.Mode == settings.RequesterAccessEmailDomainOTP && !st.Verified && !strings.HasPrefix(text, "/") {
+										if entry, okPending := otpPendingMap[userID]; okPending && time.Now().Before(entry.expires) && isSixDigitCode(text) {
+											verifiedEmail, vErr := accessSvc.BotVerifyOTP(ctx, sender, entry.email, text)
+											if vErr != nil {
+												_ = sendMaxMessage(ctx, cfg, targetType, strconv.FormatInt(targetID, 10), botOTPVerifyErrorMessage(vErr))
+												continue
+											}
+											delete(otpPendingMap, userID)
+											if pendingAssetID := assets[userID]; pendingAssetID != "" {
+												if asset, aErr := accessSvc.BotAssetInfo(ctx, pendingAssetID); aErr == nil {
+													_ = sendMaxMessage(ctx, cfg, targetType, strconv.FormatInt(targetID, 10), fmt.Sprintf("Корпоративная почта %s подтверждена!\n\n%s", verifiedEmail, formatAssetPrompt(asset)))
+													continue
+												}
+											}
+											_ = sendMaxMessage(ctx, cfg, targetType, strconv.FormatInt(targetID, 10), fmt.Sprintf("Корпоративная почта %s подтверждена! Опишите вашу проблему одним сообщением.", verifiedEmail))
+											continue
+										}
+										if email, _, validEmail := security.NormalizeEmail(text); validEmail {
+											if rErr := accessSvc.BotRequestOTP(ctx, sender, email); rErr != nil {
+												_ = sendMaxMessage(ctx, cfg, targetType, strconv.FormatInt(targetID, 10), botOTPRequestErrorMessage(rErr, st.AllowedDomains))
+												continue
+											}
+											otpPendingMap[userID] = otpPending{email: email, expires: time.Now().Add(15 * time.Minute)}
+											_ = sendMaxMessage(ctx, cfg, targetType, strconv.FormatInt(targetID, 10), fmt.Sprintf("Мы отправили 6-значный код подтверждения на %s. Введите его в ответном сообщении (код действует 10 минут).", email))
+											continue
+										}
+										_ = sendMaxMessage(ctx, cfg, targetType, strconv.FormatInt(targetID, 10), fmt.Sprintf("Для подачи обращения подтвердите корпоративную почту (разрешённые домены: %s). Отправьте ваш email в ответном сообщении.", strings.Join(st.AllowedDomains, ", ")))
+										continue
+									}
+								}
+							}
+						}
 						if text == "/start" || strings.HasPrefix(text, "/start@") || strings.HasPrefix(text, "/start ") {
 							if privateUser {
 								drafts.close(userID)
 								delete(lookups, userID)
+								delete(assets, userID)
+								delete(otpPendingMap, userID)
 							}
 							if sendErr := sendMaxScreenToTarget(ctx, cfg, targetType, strconv.FormatInt(targetID, 10), employeeMainMenu(ctx, cfg.BuilderConfig)); sendErr != nil {
 								logger.Error("MAX welcome failed", "error", "operation failed")
@@ -462,11 +554,15 @@ func runMax(ctx context.Context, cfg Config, ingest IngestFunc, logger interface
 								continue
 							}
 						}
-						request := models.IngestRequest{Channel: "bot", Sender: sender, Message: text, RequireConfirmation: true}
+						attachedAssetID := ""
+						if privateUser {
+							attachedAssetID = assets[userID]
+						}
+						request := models.IngestRequest{Channel: "bot", Sender: sender, AssetID: attachedAssetID, Message: text, RequireConfirmation: true}
 						if update.Message.Body.MID != "" {
 							request.IdempotencyKey = "max-message:" + update.Message.Body.MID
 						}
-						if privateUser && drafts.get(userID) == nil {
+						if privateUser && drafts.get(userID) == nil && attachedAssetID == "" {
 							if dialogue, ok := service.(EmployeeDialogue); ok {
 								ticket, err := dialogue.BotContinue(ctx, sender, text, request.IdempotencyKey)
 								if err == nil {
@@ -481,7 +577,7 @@ func runMax(ctx context.Context, cfg Config, ingest IngestFunc, logger interface
 							}
 						}
 						var draft *intakeDraft
-						if privateUser {
+						if privateUser && attachedAssetID == "" {
 							var question string
 							draft, question = drafts.advance(userID, text, request.IdempotencyKey)
 							if question != "" {
@@ -503,11 +599,12 @@ func runMax(ctx context.Context, cfg Config, ingest IngestFunc, logger interface
 						if ingestErr != nil {
 							receipts.forget(receiptKey)
 							logger.Error("MAX ingest failed", "error", "operation failed")
-							_ = sendMaxMessage(ctx, cfg, targetType, strconv.FormatInt(targetID, 10), "Не удалось сохранить обращение. Повторите сообщение или /cancel.")
+							_ = sendMaxMessage(ctx, cfg, targetType, strconv.FormatInt(targetID, 10), botIngestErrorMessage(ingestErr))
 							continue
 						}
 						if privateUser {
 							drafts.close(userID)
+							delete(assets, userID)
 						}
 						if privateUser {
 							if dialogue, ok := service.(EmployeeDialogue); ok {

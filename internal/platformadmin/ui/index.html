@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#102a43">
+  <meta name="robots" content="noindex, nofollow">
+  <title>FlowOps AI — Панель суперадминистратора</title>
+  <script src="/platform-admin/assets/theme.js"></script>
+  <link rel="stylesheet" href="/platform-admin/assets/platform-admin.css">
+  <link rel="icon" type="image/png" href="/platform-admin/assets/flowops-mark.png">
+  <script src="/platform-admin/assets/platform-admin.js" defer></script>
+</head>
+<body class="sa-auth-required">
+  <a class="skip-link" href="#sa-main">К содержимому</a>
+
+  <section id="sa-login-gate" class="sa-login-gate" aria-labelledby="sa-login-title">
+    <div class="sa-auth-card">
+      <div class="sa-auth-brand">
+        <img class="sa-brand-logo" src="/platform-admin/assets/flowops-mark.png" alt="" width="44" height="44">
+        <div>
+          <strong>FlowOps AI</strong>
+          <span>Контур суперадминистратора</span>
+        </div>
+      </div>
+
+      <h1 id="sa-login-title">Вход в панель платформы</h1>
+      <p class="sa-muted sa-auth-note">Доступ разрешён только по корпоративному контуру (CIDR) с обязательным подтверждением TOTP 2FA.</p>
+
+      <p id="sa-login-error" class="sa-alert sa-alert-error" role="alert" hidden></p>
+
+      <form id="sa-login-form" method="post" action="/platform-admin/api/login" novalidate>
+        <div class="sa-field">
+          <label for="sa-email">Почта суперадминистратора</label>
+          <input id="sa-email" name="email" type="email" autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" required maxlength="254" placeholder="admin@platform.ru">
+        </div>
+
+        <div class="sa-field">
+          <label for="sa-password">Пароль</label>
+          <div class="sa-secret-input">
+            <input id="sa-password" name="password" type="password" autocomplete="current-password" enterkeyhint="next" required maxlength="72">
+            <button id="sa-toggle-password" type="button" class="sa-icon-toggle" aria-pressed="false" aria-label="Показать пароль">Показать</button>
+          </div>
+        </div>
+
+        <div class="sa-field">
+          <label for="sa-totp">Код 2FA (TOTP, 6 цифр)</label>
+          <input id="sa-totp" name="totp_code" type="text" inputmode="numeric" autocomplete="one-time-code" autocorrect="off" autocapitalize="none" spellcheck="false" pattern="\d{6}" maxlength="6" enterkeyhint="done" required aria-describedby="sa-totp-help" placeholder="000000">
+          <p id="sa-totp-help" class="sa-field-help">Введите текущий 6-значный код из приложения-аутентификатора.</p>
+        </div>
+
+        <button id="sa-login-submit" type="submit" class="sa-button sa-button-primary sa-button-full">Войти</button>
+      </form>
+
+      <div class="sa-auth-footer">
+        <button id="sa-login-theme-toggle" type="button" class="sa-button sa-button-secondary">Сменить тему</button>
+      </div>
+    </div>
+  </section>
+
+  <header id="sa-topbar" class="sa-topbar" hidden>
+    <div class="sa-brand">
+      <img class="sa-brand-logo" src="/platform-admin/assets/flowops-mark.png" alt="" width="42" height="42">
+      <div>
+        <strong>FlowOps AI</strong>
+        <span>Суперадминистратор платформы</span>
+      </div>
+    </div>
+    <div class="sa-topbar-right">
+      <span id="sa-admin-email" class="sa-topbar-identity"></span>
+      <button id="sa-theme-toggle" type="button" class="sa-topbar-button" aria-pressed="false">Тёмная тема</button>
+      <button id="sa-logout-button" type="button" class="sa-topbar-button">Выйти</button>
+    </div>
+  </header>
+
+  <main id="sa-main" class="sa-shell" hidden>
+    <button id="sa-mobile-nav-toggle" type="button" class="sa-mobile-nav-toggle" aria-expanded="false" aria-controls="sa-nav">
+      <span>Разделы: Организации</span>
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+    </button>
+
+    <nav id="sa-nav" class="sa-nav" aria-label="Разделы панели суперадминистратора">
+      <span class="sa-nav-group-label">Управление платформой</span>
+      <button type="button" class="sa-tab active" data-sa-tab="workspaces" aria-current="page">Организации</button>
+      <button type="button" class="sa-tab" data-sa-tab="keys">Ключи активации</button>
+      <button type="button" class="sa-tab" data-sa-tab="monitoring">Мониторинг и аудит</button>
+    </nav>
+
+    <div class="sa-content">
+      <p id="sa-global-status" class="sa-alert sa-alert-status" role="status" hidden></p>
+      <p id="sa-global-error" class="sa-alert sa-alert-error" role="alert" hidden></p>
+
+      <!-- Tab 1: Organizations -->
+      <section id="sa-view-workspaces" class="sa-view active" aria-labelledby="sa-workspaces-heading">
+        <div class="sa-page-heading">
+          <div>
+            <h1 id="sa-workspaces-heading" tabindex="-1">Организации</h1>
+            <p class="sa-lede">Сводка подключённых организаций: статус, стадия пилота, объём обращений и квоты ИИ без доступа к текстам переписок и ПДн.</p>
+          </div>
+          <div class="sa-heading-actions">
+            <button id="sa-refresh-workspaces" type="button" class="sa-button sa-button-secondary">Обновить</button>
+          </div>
+        </div>
+
+        <div class="sa-panel">
+          <div class="sa-panel-header">
+            <h2>Подключённые организации</h2>
+            <span id="sa-workspaces-count" class="sa-muted sa-tabular">0</span>
+          </div>
+          <div class="sa-table-wrap">
+            <table class="sa-table" aria-describedby="sa-workspaces-count">
+              <thead>
+                <tr>
+                  <th scope="col">Организация</th>
+                  <th scope="col">Статус</th>
+                  <th scope="col">Стадия пилота</th>
+                  <th scope="col" class="sa-num">Тикеты (30 дн.)</th>
+                  <th scope="col" class="sa-num">ИИ сегодня / лимит</th>
+                  <th scope="col" class="sa-num">Бюджет / мес.</th>
+                  <th scope="col"><span class="visually-hidden">Действия</span></th>
+                </tr>
+              </thead>
+              <tbody id="sa-workspaces-body">
+                <tr><td colspan="7" class="sa-empty">Загрузка списка организаций…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 2: Provisioning Keys -->
+      <section id="sa-view-keys" class="sa-view" aria-labelledby="sa-keys-heading" hidden>
+        <div class="sa-page-heading">
+          <div>
+            <h1 id="sa-keys-heading" tabindex="-1">Ключи активации</h1>
+            <p class="sa-lede">Выпуск и отзыв одноразовых ключей для контролируемого подключения организаций. Сырой ключ отображается ровно один раз при выпуске.</p>
+          </div>
+          <div class="sa-heading-actions">
+            <button id="sa-refresh-keys" type="button" class="sa-button sa-button-secondary">Обновить</button>
+          </div>
+        </div>
+
+        <div class="sa-panel sa-panel-spaced">
+          <h2>Выпустить одноразовый ключ</h2>
+          <form id="sa-create-key-form" class="sa-form-grid" method="post" action="/platform-admin/api/provisioning-keys" aria-labelledby="sa-keys-heading">
+            <div class="sa-field">
+              <label for="sa-key-org-hint">Организация (подсказка)</label>
+              <input id="sa-key-org-hint" name="org_name_hint" type="text" maxlength="160" placeholder="Например, МГТУ им. Баумана">
+            </div>
+
+            <div class="sa-field">
+              <label for="sa-key-org-type">Тип организации</label>
+              <select id="sa-key-org-type" name="organization_type" required>
+                <option value="education">Учебное заведение</option>
+                <option value="financial_university">Финансовый университет (шаблон)</option>
+                <option value="it_company">IT-компания</option>
+                <option value="bank">Банк</option>
+                <option value="medical">Медицинская организация</option>
+                <option value="manufacturing">Производственное предприятие</option>
+                <option value="retail">Розничная торговля</option>
+                <option value="logistics">Логистическая компания</option>
+                <option value="bakery">Пекарня</option>
+                <option value="other">Другая организация</option>
+                <option value="blank">Пустой шаблон</option>
+              </select>
+            </div>
+
+            <div class="sa-field">
+              <label for="sa-key-pilot-stage">Стадия пилота</label>
+              <select id="sa-key-pilot-stage" name="pilot_stage" required>
+                <option value="audit">Аудит (audit)</option>
+                <option value="shadow">Теневой режим (shadow)</option>
+                <option value="active" selected>Активный (active)</option>
+                <option value="paused">Пауза (paused)</option>
+              </select>
+            </div>
+
+            <div class="sa-field">
+              <label for="sa-key-ai-limit">Дневной лимит вызовов ИИ</label>
+              <input id="sa-key-ai-limit" name="daily_ai_limit" type="number" min="0" max="100000" step="1" value="200" required>
+            </div>
+
+            <div class="sa-field">
+              <label for="sa-key-budget">Месячный бюджет (₽)</label>
+              <input id="sa-key-budget" name="monthly_budget_rub" type="number" min="0" max="1000000000" step="1" value="0" required>
+            </div>
+
+            <div class="sa-field">
+              <label for="sa-key-expires-hours">Срок жизни ключа (часов)</label>
+              <input id="sa-key-expires-hours" name="expires_in_hours" type="number" min="1" max="8760" step="1" value="168" required>
+            </div>
+
+            <div class="sa-form-actions">
+              <button id="sa-create-key-submit" type="submit" class="sa-button sa-button-primary">Выпустить ключ активации</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="sa-panel">
+          <div class="sa-panel-header">
+            <h2>Выпущенные ключи</h2>
+            <span id="sa-keys-count" class="sa-muted sa-tabular">0</span>
+          </div>
+          <div class="sa-table-wrap">
+            <table class="sa-table" aria-describedby="sa-keys-count">
+              <thead>
+                <tr>
+                  <th scope="col">Префикс</th>
+                  <th scope="col">Организация и шаблон</th>
+                  <th scope="col">Стадия и квоты</th>
+                  <th scope="col">Статус</th>
+                  <th scope="col">Действует до</th>
+                  <th scope="col"><span class="visually-hidden">Действия</span></th>
+                </tr>
+              </thead>
+              <tbody id="sa-keys-body">
+                <tr><td colspan="6" class="sa-empty">Загрузка ключей активации…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 3: Monitoring & Audit -->
+      <section id="sa-view-monitoring" class="sa-view" aria-labelledby="sa-monitoring-heading" hidden>
+        <div class="sa-page-heading">
+          <div>
+            <h1 id="sa-monitoring-heading" tabindex="-1">Мониторинг и аудит</h1>
+            <p class="sa-lede">Состояние БД, провайдера Yandex AI, очереди доставки ответов и журнал действий суперадминистраторов.</p>
+          </div>
+          <div class="sa-heading-actions">
+            <button id="sa-refresh-monitoring" type="button" class="sa-button sa-button-secondary">Обновить</button>
+          </div>
+        </div>
+
+        <div class="sa-health-grid" aria-label="Состояние подсистем платформы">
+          <article class="sa-health-card">
+            <div class="sa-health-top">
+              <h2>База данных</h2>
+              <span id="sa-health-db-badge" class="sa-badge sa-badge-neutral">—</span>
+            </div>
+            <p id="sa-health-db-detail" class="sa-health-metric sa-tabular">—</p>
+            <p class="sa-muted sa-health-sub">PostgreSQL ping и доступность соединений</p>
+          </article>
+
+          <article class="sa-health-card">
+            <div class="sa-health-top">
+              <h2>Yandex AI Studio</h2>
+              <span id="sa-health-ai-badge" class="sa-badge sa-badge-neutral">—</span>
+            </div>
+            <p id="sa-health-ai-detail" class="sa-health-metric">—</p>
+            <p id="sa-health-ai-sub" class="sa-muted sa-health-sub">Активный режим и модель</p>
+          </article>
+
+          <article class="sa-health-card">
+            <div class="sa-health-top">
+              <h2>Очередь ticket_deliveries</h2>
+              <span id="sa-health-queue-badge" class="sa-badge sa-badge-neutral">—</span>
+            </div>
+            <dl class="sa-queue-stats sa-tabular">
+              <div><dt>Ожидают (pending)</dt><dd id="sa-health-pending">0</dd></div>
+              <div><dt>Ошибки (failed)</dt><dd id="sa-health-failed">0</dd></div>
+              <div><dt>В работе</dt><dd id="sa-health-processing">0</dd></div>
+              <div><dt>Отправлено (24 ч)</dt><dd id="sa-health-sent24h">0</dd></div>
+            </dl>
+          </article>
+        </div>
+
+        <div class="sa-panel">
+          <div class="sa-panel-header">
+            <h2>Журнал аудита платформы</h2>
+            <span id="sa-audit-count" class="sa-muted sa-tabular">0</span>
+          </div>
+          <div class="sa-table-wrap">
+            <table class="sa-table" aria-describedby="sa-audit-count">
+              <thead>
+                <tr>
+                  <th scope="col">Время</th>
+                  <th scope="col">Событие</th>
+                  <th scope="col">Администратор</th>
+                  <th scope="col">Объект</th>
+                  <th scope="col">IP</th>
+                  <th scope="col">Детали</th>
+                </tr>
+              </thead>
+              <tbody id="sa-audit-body">
+                <tr><td colspan="6" class="sa-empty">Загрузка журнала аудита…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- Workspace Edit Drawer Dialog -->
+  <dialog id="sa-workspace-dialog" class="sa-drawer" closedby="any" aria-labelledby="sa-ws-dialog-title">
+    <div class="sa-drawer-header">
+      <div>
+        <h1 id="sa-ws-dialog-title">Управление организацией</h1>
+        <p id="sa-ws-dialog-subtitle" class="sa-muted sa-mono"></p>
+      </div>
+      <button id="sa-ws-dialog-close" type="button" class="sa-button sa-button-secondary">Закрыть</button>
+    </div>
+    <form id="sa-workspace-form" class="sa-drawer-form" method="post">
+      <div class="sa-drawer-body">
+        <p id="sa-ws-dialog-error" class="sa-alert sa-alert-error" role="alert" hidden></p>
+
+        <div class="sa-field">
+          <label for="sa-edit-status">Статус организации</label>
+          <select id="sa-edit-status" name="status" required>
+            <option value="active">Активна (active)</option>
+            <option value="pilot">Пилот (pilot)</option>
+            <option value="suspended">Приостановлена (suspended)</option>
+          </select>
+          <p id="sa-edit-suspended-note" class="sa-alert sa-alert-warn" hidden>При статусе «Приостановлена» завершаются активные сессии пользователей, блокируются вход, приём заявок и вызовы Yandex AI.</p>
+        </div>
+
+        <div class="sa-field">
+          <label for="sa-edit-pilot-stage">Стадия пилота</label>
+          <select id="sa-edit-pilot-stage" name="pilot_stage" required>
+            <option value="audit">Аудит (audit)</option>
+            <option value="shadow">Теневой режим (shadow)</option>
+            <option value="active">Активный (active)</option>
+            <option value="paused">Пауза (paused)</option>
+          </select>
+        </div>
+
+        <div class="sa-field">
+          <label for="sa-edit-ai-limit">Дневной лимит вызовов ИИ</label>
+          <input id="sa-edit-ai-limit" name="daily_ai_limit" type="number" min="0" max="100000" step="1" required>
+        </div>
+
+        <div class="sa-field">
+          <label for="sa-edit-budget">Месячный бюджет (₽)</label>
+          <input id="sa-edit-budget" name="monthly_budget_rub" type="number" min="0" max="1000000000" step="1" required>
+        </div>
+
+        <div class="sa-field">
+          <label for="sa-edit-pilot-start">Начало пилота (UTC)</label>
+          <input id="sa-edit-pilot-start" name="pilot_started_at" type="datetime-local">
+        </div>
+
+        <div class="sa-field">
+          <label for="sa-edit-pilot-end">Окончание пилота (UTC)</label>
+          <input id="sa-edit-pilot-end" name="pilot_ends_at" type="datetime-local">
+          <p class="sa-field-help">Оставьте поле пустым, чтобы очистить дату пилота.</p>
+        </div>
+
+        <dl class="sa-summary-facts sa-tabular" aria-label="Агрегаты организации">
+          <div><dt>Тикетов за 30 дней</dt><dd id="sa-ws-fact-30d">0</dd></div>
+          <div><dt>Всего тикетов</dt><dd id="sa-ws-fact-total">0</dd></div>
+          <div><dt>Активных пользователей</dt><dd id="sa-ws-fact-users">0</dd></div>
+          <div><dt>Вызовов ИИ сегодня</dt><dd id="sa-ws-fact-ai">0</dd></div>
+        </dl>
+      </div>
+
+      <div class="sa-drawer-footer">
+        <button id="sa-ws-dialog-cancel" type="button" class="sa-button sa-button-secondary">Отмена</button>
+        <button id="sa-ws-dialog-save" type="submit" class="sa-button sa-button-primary">Сохранить изменения</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- One-time Provisioning Key Reveal Modal -->
+  <dialog id="sa-key-dialog" class="sa-modal" closedby="any" aria-labelledby="sa-key-dialog-title">
+    <div class="sa-modal-header">
+      <h1 id="sa-key-dialog-title">Одноразовый ключ активации выпущен</h1>
+    </div>
+    <div class="sa-modal-body">
+      <p class="sa-alert sa-alert-warn">Сохраните ключ сейчас: он показывается ровно один раз и не хранится в открытом виде. При закрытии окна или переключении вкладки ключ будет удалён из интерфейса.</p>
+      <p id="sa-revealed-key-meta" class="sa-muted"></p>
+      <div class="sa-field">
+        <label for="sa-revealed-key">Ключ активации организации</label>
+        <input id="sa-revealed-key" class="sa-mono" type="text" readonly autocomplete="off" spellcheck="false" value="">
+      </div>
+      <p id="sa-copy-key-status" class="sa-muted" role="status"></p>
+    </div>
+    <div class="sa-modal-footer">
+      <button id="sa-copy-key-button" type="button" class="sa-button sa-button-primary" autofocus>Скопировать ключ</button>
+      <button id="sa-key-dialog-close" type="button" class="sa-button sa-button-secondary">Закрыть и очистить</button>
+    </div>
+  </dialog>
+</body>
+</html>

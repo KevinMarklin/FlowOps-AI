@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flowops-ai/internal/security"
@@ -20,6 +21,37 @@ type OrganizationAsset struct {
 	Active      bool   `json:"active"`
 	Revision    int64  `json:"revision"`
 	URL         string `json:"url,omitempty"`
+	TelegramURL string `json:"telegram_url,omitempty"`
+	MaxURL      string `json:"max_url,omitempty"`
+}
+
+func (h *TicketsHandler) assetBotDeepLinks(ctx context.Context, tenant, id string) (telegramURL string, maxURL string) {
+	if strings.TrimSpace(id) == "" {
+		return "", ""
+	}
+	tgUser := strings.TrimPrefix(strings.TrimSpace(os.Getenv("FLOWOPS_TELEGRAM_BOT_USERNAME")), "@")
+	maxUser := strings.TrimPrefix(strings.TrimSpace(os.Getenv("FLOWOPS_MAX_BOT_USERNAME")), "@")
+	if h.db != nil && tenant != "" {
+		var raw []byte
+		if h.db.QueryRow(ctx, `SELECT channel_metadata FROM app_settings WHERE tenant_id=$1 AND id=TRUE`, tenant).Scan(&raw) == nil && len(raw) > 0 {
+			var meta map[string]map[string]string
+			if json.Unmarshal(raw, &meta) == nil {
+				if v := strings.TrimPrefix(strings.TrimSpace(meta["telegram"]["bot_username"]), "@"); v != "" {
+					tgUser = v
+				}
+				if v := strings.TrimPrefix(strings.TrimSpace(meta["max"]["bot_username"]), "@"); v != "" {
+					maxUser = v
+				}
+			}
+		}
+	}
+	if tgUser != "" {
+		telegramURL = "https://t.me/" + url.PathEscape(tgUser) + "?start=asset_" + url.QueryEscape(id)
+	}
+	if maxUser != "" {
+		maxURL = "https://max.ru/" + url.PathEscape(maxUser) + "?start=asset_" + url.QueryEscape(id)
+	}
+	return telegramURL, maxURL
 }
 
 func assetURL(id string) (string, error) {
@@ -96,6 +128,7 @@ func (h *TicketsHandler) Assets(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 			a.URL, _ = assetURL(a.ID)
+			a.TelegramURL, a.MaxURL = h.assetBotDeepLinks(r.Context(), tenant, a.ID)
 			items = append(items, a)
 		}
 		if err != nil || rows.Err() != nil {
@@ -153,6 +186,7 @@ func (h *TicketsHandler) Assets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.URL, _ = assetURL(a.ID)
+	a.TelegramURL, a.MaxURL = h.assetBotDeepLinks(r.Context(), tenant, a.ID)
 	writeJSON(w, 200, a)
 }
 

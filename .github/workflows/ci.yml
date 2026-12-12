@@ -77,7 +77,7 @@ jobs:
 
       - name: Syntax check frontend scripts
         run: |
-          for file in web/*.js; do
+          for file in web/*.js internal/platformadmin/ui/*.js; do
             echo "Checking $file"
             node --check "$file"
           done
