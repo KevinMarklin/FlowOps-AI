@@ -178,9 +178,19 @@ func main() {
 	}()
 	smartHandler := handlers.NewSmartHandler(knowledgeBase, ticketAnalyzer).WithBuilderConfig(loadBuilderConfig).WithDraftStore(knowledgeHandler.ImportDraft).WithLogger(logger)
 	go delivery.New(pool, ticketsHandler.Deliver).Run(channelContext, logger)
+	channelConnStore := channels.NewPGConnectionStore(pool)
+	ticketsHandler.WithChannelConnections(channelConnStore)
 	channelStatusUpdate := func(tenant, channel, status, lastError string) {
-		entry := map[string]string{"status": status, "last_error": security.SafeChannelError(lastError)}
+		safeErr := security.SafeChannelError(lastError)
+		entry := map[string]string{"status": status, "last_error": safeErr}
 		_, _ = pool.Exec(context.Background(), `INSERT INTO app_settings(tenant_id,id,channel_metadata) VALUES($3,TRUE,jsonb_build_object($1::text,$2::jsonb)) ON CONFLICT(tenant_id,id) DO UPDATE SET channel_metadata=jsonb_set(app_settings.channel_metadata,ARRAY[$1],COALESCE(app_settings.channel_metadata->$1,'{}'::jsonb)||$2::jsonb,TRUE)`, channel, mustJSON(entry), tenant)
+		connStatus := channels.ChannelStatusConnected
+		if status == "error" {
+			connStatus = channels.ChannelStatusError
+		} else if status == "paused" || status == "disabled" {
+			connStatus = channels.ChannelStatusPaused
+		}
+		_ = channelConnStore.UpdateHealth(context.Background(), tenant, channel, connStatus, safeErr, time.Now().UTC(), "", "")
 	}
 	channelMetadataUpdate := func(tenant, channel string, fields map[string]string) {
 		if len(fields) == 0 {
@@ -194,6 +204,13 @@ func main() {
 			safe[k] = v
 		}
 		_, _ = pool.Exec(context.Background(), `INSERT INTO app_settings(tenant_id,id,channel_metadata) VALUES($3,TRUE,jsonb_build_object($1::text,$2::jsonb)) ON CONFLICT(tenant_id,id) DO UPDATE SET channel_metadata=jsonb_set(app_settings.channel_metadata,ARRAY[$1],COALESCE(app_settings.channel_metadata->$1,'{}'::jsonb)||$2::jsonb,TRUE)`, channel, mustJSON(safe), tenant)
+		if safe["bot_username"] != "" || safe["bot_name"] != "" || safe["status"] != "" {
+			st := channels.ChannelStatusConnected
+			if safe["status"] == "error" {
+				st = channels.ChannelStatusError
+			}
+			_ = channelConnStore.UpdateHealth(context.Background(), tenant, channel, st, safe["last_error"], time.Now().UTC(), safe["bot_username"], safe["bot_name"])
+		}
 	}
 	channelManager := channels.NewManager(channelContext, ticketsHandler.IngestMessage, logger, channelStatusUpdate).WithEmployeeTickets(ticketsHandler).WithMetadataUpdate(channelMetadataUpdate)
 	loadTenantChannels := func(ctx context.Context, tenant string) (channels.Config, error) {
@@ -201,16 +218,32 @@ func main() {
 			return integrationsHandler.LoadBuilderConfig(security.WithTenantID(ctx, tenant))
 		}}
 		var raw []byte
-		if err := pool.QueryRow(ctx, `SELECT channel_config FROM app_settings WHERE tenant_id=$1 AND id=TRUE`, tenant).Scan(&raw); err != nil && tenant != envChannelTenant {
-			return base, nil
-		}
+		_ = pool.QueryRow(ctx, `SELECT channel_config FROM app_settings WHERE tenant_id=$1 AND id=TRUE`, tenant).Scan(&raw)
 		values := map[string]string{}
 		if len(raw) > 0 {
 			_ = json.Unmarshal(raw, &values)
 			values = security.OpenChannelConfig(tenant, values)
 		}
-		return channels.ForTenant(tenant, envChannelConfig, base, values), nil
+		cfg := channels.ForTenant(tenant, envChannelConfig, base, values)
+		// Encrypted per-tenant workspace_channel_connections takes precedence over legacy/global .env config.
+		if conns, err := channelConnStore.ListByTenant(ctx, tenant); err == nil {
+			for _, conn := range conns {
+				secrets, decErr := channels.OpenChannelSecrets("", tenant, conn.ChannelType, conn.SecretCiphertext)
+				if decErr != nil {
+					continue
+				}
+				cfg = conn.ApplyToRuntimeConfig(cfg, secrets)
+			}
+		}
+		return cfg, nil
 	}
+	channelConnectionsHandler := handlers.NewChannelConnectionsHandler(pool, channelConnStore, channelManager, ticketsHandler.IngestMessage, ticketsHandler).
+		WithEnvFallback(envChannelTenant, envChannelConfig).
+		WithBuilderConfigLoader(func(tenant string) settings.Loader {
+			return func(ctx context.Context) (settings.BuilderConfig, error) {
+				return integrationsHandler.LoadBuilderConfig(security.WithTenantID(ctx, tenant))
+			}
+		})
 	integrationsHandler.WithChannelLoader(loadTenantChannels)
 	tenantDispatcher := channels.NewTenantDispatcher(loadTenantChannels)
 	ticketsHandler.WithTenantDispatcher(tenantDispatcher)
@@ -347,6 +380,12 @@ func main() {
 	mux.HandleFunc("PUT /api/v1/settings/channels", integrationsHandler.ChannelSettings)
 	mux.HandleFunc("DELETE /api/v1/settings/channels/{channel}", integrationsHandler.DeleteChannel)
 	mux.HandleFunc("POST /api/v1/settings/channels/{channel}/check", integrationsHandler.CheckChannel)
+	mux.HandleFunc("GET /api/v1/channels", channelConnectionsHandler.List)
+	mux.HandleFunc("PUT /api/v1/channels/{type}", channelConnectionsHandler.Upsert)
+	mux.HandleFunc("POST /api/v1/channels/{type}/test", channelConnectionsHandler.Test)
+	mux.HandleFunc("DELETE /api/v1/channels/{type}", channelConnectionsHandler.Delete)
+	mux.HandleFunc("POST /api/v1/webhooks/telegram/{channel_id}", channelConnectionsHandler.TelegramWebhook)
+	mux.HandleFunc("POST /api/v1/webhooks/max/{channel_id}", channelConnectionsHandler.MaxWebhook)
 	mux.HandleFunc("GET /api/v1/integrations/1c", integrationsHandler.OneC)
 	mux.HandleFunc("PUT /api/v1/integrations/1c", integrationsHandler.OneC)
 	mux.HandleFunc("POST /api/v1/integrations/1c/check", integrationsHandler.OneC)
@@ -494,6 +533,9 @@ func main() {
 		stopChannels()
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
+		if err := channelManager.Shutdown(ctx); err != nil {
+			logger.Error("channel manager shutdown timed out", "error", security.SafeLogError(err))
+		}
 		if err := server.Shutdown(ctx); err != nil {
 			logger.Error("graceful shutdown failed", "error", security.SafeLogError(err))
 		}

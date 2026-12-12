@@ -658,6 +658,9 @@ func (h *Handler) handleHealth(w http.ResponseWriter, r *http.Request, _ Admin, 
 		status = http.StatusServiceUnavailable
 		overall = "degraded"
 	}
+	if healthData.Channels.RecentErrors == nil {
+		healthData.Channels.RecentErrors = []ChannelErrorSummary{}
+	}
 	writeJSON(w, status, map[string]any{
 		"status": overall,
 		"database": map[string]any{
@@ -665,12 +668,13 @@ func (h *Handler) handleHealth(w http.ResponseWriter, r *http.Request, _ Admin, 
 			"latency_ms": healthData.DBLatencyMS,
 		},
 		"ai_provider": map[string]any{
-			"mode":     aiMode,
-			"provider": aiProvider,
-			"model":    aiModel,
+			"mode":       aiMode,
+			"provider":   aiProvider,
+			"model":      aiModel,
 			"configured": aiMode == "llm",
 		},
 		"ticket_deliveries": healthData.Deliveries,
+		"channels":          healthData.Channels,
 		"checked_at":        h.now().UTC(),
 	})
 }

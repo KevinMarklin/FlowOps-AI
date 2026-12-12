@@ -29,21 +29,65 @@ func (h *TicketsHandler) assetBotDeepLinks(ctx context.Context, tenant, id strin
 	if strings.TrimSpace(id) == "" {
 		return "", ""
 	}
-	tgUser := strings.TrimPrefix(strings.TrimSpace(os.Getenv("FLOWOPS_TELEGRAM_BOT_USERNAME")), "@")
-	maxUser := strings.TrimPrefix(strings.TrimSpace(os.Getenv("FLOWOPS_MAX_BOT_USERNAME")), "@")
-	if h.db != nil && tenant != "" {
+	tgUser := ""
+	maxUser := ""
+	// 1. Primary source: encrypted per-tenant workspace_channel_connections store.
+	if h.channelConnections != nil && tenant != "" {
+		if list, err := h.channelConnections.ListByTenant(ctx, tenant); err == nil {
+			for _, conn := range list {
+				if !conn.Enabled {
+					continue
+				}
+				u := strings.TrimPrefix(strings.TrimSpace(conn.PublicConfig.BotUsername), "@")
+				if u == "" {
+					continue
+				}
+				if conn.ChannelType == "telegram" && tgUser == "" {
+					tgUser = u
+				}
+				if conn.ChannelType == "max" && maxUser == "" {
+					maxUser = u
+				}
+			}
+		}
+	} else if h.db != nil && tenant != "" {
+		if rows, err := h.db.Query(ctx, `SELECT channel_type, COALESCE(public_config->>'bot_username','') FROM workspace_channel_connections WHERE tenant_id=$1 AND enabled=TRUE`, tenant); err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var ct, u string
+				if rows.Scan(&ct, &u) == nil {
+					u = strings.TrimPrefix(strings.TrimSpace(u), "@")
+					if ct == "telegram" && u != "" && tgUser == "" {
+						tgUser = u
+					}
+					if ct == "max" && u != "" && maxUser == "" {
+						maxUser = u
+					}
+				}
+			}
+		}
+	}
+	// 2. Legacy app_settings.channel_metadata fallback.
+	if (tgUser == "" || maxUser == "") && h.db != nil && tenant != "" {
 		var raw []byte
 		if h.db.QueryRow(ctx, `SELECT channel_metadata FROM app_settings WHERE tenant_id=$1 AND id=TRUE`, tenant).Scan(&raw) == nil && len(raw) > 0 {
 			var meta map[string]map[string]string
 			if json.Unmarshal(raw, &meta) == nil {
-				if v := strings.TrimPrefix(strings.TrimSpace(meta["telegram"]["bot_username"]), "@"); v != "" {
-					tgUser = v
+				if tgUser == "" {
+					tgUser = strings.TrimPrefix(strings.TrimSpace(meta["telegram"]["bot_username"]), "@")
 				}
-				if v := strings.TrimPrefix(strings.TrimSpace(meta["max"]["bot_username"]), "@"); v != "" {
-					maxUser = v
+				if maxUser == "" {
+					maxUser = strings.TrimPrefix(strings.TrimSpace(meta["max"]["bot_username"]), "@")
 				}
 			}
 		}
+	}
+	// 3. Global .env fallback (preserves demo mode and legacy single-tenant setups).
+	if tgUser == "" {
+		tgUser = strings.TrimPrefix(strings.TrimSpace(os.Getenv("FLOWOPS_TELEGRAM_BOT_USERNAME")), "@")
+	}
+	if maxUser == "" {
+		maxUser = strings.TrimPrefix(strings.TrimSpace(os.Getenv("FLOWOPS_MAX_BOT_USERNAME")), "@")
 	}
 	if tgUser != "" {
 		telegramURL = "https://t.me/" + url.PathEscape(tgUser) + "?start=asset_" + url.QueryEscape(id)

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"flowops-ai/internal/security"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -194,6 +195,9 @@ SELECT
 	COALESCE((SELECT COUNT(*) FROM workspace_members m WHERE m.tenant_id = w.tenant_id AND m.is_active = TRUE), 0) AS active_users,
 	COALESCE((SELECT calls FROM organization_ai_usage u WHERE u.tenant_id = w.tenant_id AND u.day = (NOW() AT TIME ZONE 'UTC')::date), 0) AS ai_calls_today,
 	COALESCE((SELECT SUM(calls) FROM organization_ai_usage u WHERE u.tenant_id = w.tenant_id), 0) AS ai_calls_total,
+	COALESCE((SELECT COUNT(*) FROM workspace_channel_connections c WHERE c.tenant_id = w.tenant_id AND c.enabled = TRUE AND c.status = 'connected'), 0) AS channels_connected,
+	COALESCE((SELECT COUNT(*) FROM workspace_channel_connections c WHERE c.tenant_id = w.tenant_id AND c.status = 'error'), 0) AS channels_error,
+	COALESCE((SELECT c.last_error FROM workspace_channel_connections c WHERE c.tenant_id = w.tenant_id AND c.status = 'error' AND c.last_error <> '' ORDER BY c.updated_at DESC LIMIT 1), '') AS last_channel_error,
 	w.created_at
 FROM workspaces w
 LEFT JOIN app_settings a ON a.tenant_id = w.tenant_id AND a.id = TRUE
@@ -205,8 +209,10 @@ func scanWorkspaceSummary(row pgx.Row) (WorkspaceSummary, error) {
 		&ws.TenantID, &ws.Name, &ws.OrganizationType, &ws.Status, &ws.PilotStage,
 		&ws.PilotStartedAt, &ws.PilotEndsAt, &ws.DailyAILimit, &ws.MonthlyBudgetRub,
 		&ws.TicketsTotal, &ws.TicketsLast30d, &ws.TicketsOpen, &ws.ActiveUsers, &ws.AICallsToday, &ws.AICallsTotal,
+		&ws.ChannelsConnected, &ws.ChannelsError, &ws.LastChannelError,
 		&ws.CreatedAt,
 	)
+	ws.LastChannelError = security.SafeChannelError(ws.LastChannelError)
 	return ws, err
 }
 
@@ -484,6 +490,37 @@ func (s *PGStore) Health(ctx context.Context) (HealthData, error) {
 	)
 	if err != nil {
 		return data, err
+	}
+	data.Channels.RecentErrors = []ChannelErrorSummary{}
+	if chErr := s.db.QueryRow(ctx,
+		`SELECT
+			COALESCE(COUNT(*) FILTER (WHERE status <> 'unconfigured'), 0),
+			COALESCE(COUNT(*) FILTER (WHERE enabled = TRUE AND status = 'connected'), 0),
+			COALESCE(COUNT(*) FILTER (WHERE status = 'error'), 0),
+			COALESCE(COUNT(*) FILTER (WHERE status = 'paused'), 0)
+		 FROM workspace_channel_connections`,
+	).Scan(
+		&data.Channels.TotalConfigured,
+		&data.Channels.Connected,
+		&data.Channels.Errors,
+		&data.Channels.Paused,
+	); chErr == nil {
+		if rows, rErr := s.db.Query(ctx,
+			`SELECT tenant_id, channel_type, last_error, last_checked_at
+			 FROM workspace_channel_connections
+			 WHERE status = 'error' AND last_error <> ''
+			 ORDER BY updated_at DESC
+			 LIMIT 10`,
+		); rErr == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var item ChannelErrorSummary
+				if rows.Scan(&item.TenantID, &item.ChannelType, &item.LastError, &item.LastCheckedAt) == nil {
+					item.LastError = security.SafeChannelError(item.LastError)
+					data.Channels.RecentErrors = append(data.Channels.RecentErrors, item)
+				}
+			}
+		}
 	}
 	return data, nil
 }

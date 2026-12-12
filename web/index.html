@@ -259,12 +259,63 @@
       <section id="builder" class="view">
         <div class="page-heading"><div><h1>Настройка сервиса</h1></div><div class="heading-note"><span class="pulse"></span> Настройки компании</div></div>
         <div class="builder-layout">
-          <section class="panel builder-block" data-settings-section="connections"><div class="builder-block-title"><div><h2>Каналы связи</h2><p>Укажите реквизиты подключения и проверьте их доступность.</p></div></div>
+          <section class="panel builder-block" data-settings-section="connections"><div class="builder-block-title"><div><h2>Каналы связи</h2><p>Зашифрованные настройки Telegram, MAX и корпоративной почты вашей организации. Изменения применяются без перезапуска сервера.</p></div></div>
             <div class="channel-config-grid">
-              <article class="channel-config-card" data-channel-card="telegram"><header><h3>Telegram</h3><span class="channel-status">Не проверен</span></header><p class="channel-owner" data-channel-owner="telegram"></p><label for="builder-telegram-token">Токен бота<input id="builder-telegram-token" type="password" autocomplete="off" placeholder="123456:ABC…"></label><div class="channel-actions"><button type="button" data-check-channel="telegram" class="secondary-button">Проверить связь</button><button type="button" data-save-channel="telegram" class="secondary-button">Сохранить и перезапустить канал</button><button type="button" data-disable-channel="telegram" class="danger-button" hidden>Отключить канал</button></div></article>
-              <article class="channel-config-card" data-channel-card="max"><header><h3>MAX</h3><span class="channel-status">Не проверен</span></header><p class="channel-owner" data-channel-owner="max"></p><label for="builder-max-token">Токен бота<input id="builder-max-token" type="password" autocomplete="off" placeholder="Токен MAX"></label><div class="channel-actions"><button type="button" data-check-channel="max" class="secondary-button">Проверить связь</button><button type="button" data-save-channel="max" class="secondary-button">Сохранить и перезапустить канал</button><button type="button" data-disable-channel="max" class="danger-button" hidden>Отключить канал</button></div></article>
-              <article class="channel-config-card" data-channel-card="email"><header><h3>Email</h3><span class="channel-status">Не проверен</span></header><p class="channel-owner" data-channel-owner="email"></p><label for="builder-mail-hosts">IMAP / SMTP серверы<input id="builder-mail-hosts" placeholder="imap.mail.ru:993 / smtp.mail.ru:465"></label><label for="builder-mail-user">Почта<input id="builder-mail-user" type="email" placeholder="support@example.ru"></label><label for="builder-mail-password">Пароль приложения<input id="builder-mail-password" type="password" autocomplete="off" placeholder="Пароль приложения"></label><div class="channel-actions"><button type="button" data-check-channel="email" class="secondary-button">Проверить связь</button><button type="button" data-save-channel="email" class="secondary-button">Сохранить и перезапустить канал</button><button type="button" data-disable-channel="email" class="danger-button" hidden>Отключить канал</button></div></article>
-            </div><p class="muted">Учётные данные каналов передаются только по защищённому API; после сохранения канал перезапускается автоматически без перезапуска сервера.</p>
+              <article class="channel-config-card" data-channel-card="telegram">
+                <header><h3>Telegram</h3><span class="channel-status">Не настроен</span></header>
+                <p class="channel-owner" data-channel-owner="telegram"></p>
+                <p class="channel-checked muted" data-channel-checked="telegram" hidden></p>
+                <p class="channel-error-box" data-channel-error="telegram" role="alert" hidden></p>
+                <label class="channel-toggle"><input id="channel-telegram-enabled" type="checkbox"> <span>Включить канал Telegram</span></label>
+                <label for="channel-telegram-mode">Режим доставки<select id="channel-telegram-mode"><option value="webhook">Webhook (HTTPS)</option><option value="polling">Polling (локально / за NAT)</option></select></label>
+                <label for="builder-telegram-token">Токен бота<input id="builder-telegram-token" type="password" autocomplete="new-password" placeholder="123456:ABC…"></label>
+                <div class="channel-webhook-fields" data-webhook-fields="telegram">
+                  <label for="channel-telegram-webhook-secret">Секрет вебхука (X-Telegram-Bot-Api-Secret-Token)<input id="channel-telegram-webhook-secret" type="password" autocomplete="new-password" placeholder="Сгенерируется автоматически при сохранении"></label>
+                  <div class="channel-webhook-url-wrap" data-webhook-url-wrap="telegram" hidden>
+                    <label for="channel-telegram-webhook-url">URL вебхука</label>
+                    <div class="channel-copy-row"><input id="channel-telegram-webhook-url" readonly autocomplete="off" spellcheck="false"><button type="button" class="secondary-button" data-copy-webhook="telegram">Скопировать</button></div>
+                  </div>
+                  <label class="channel-toggle"><input id="channel-telegram-register-webhook" type="checkbox"> <span>Установить webhook в Telegram при проверке</span></label>
+                </div>
+                <div class="channel-actions"><button type="button" data-check-channel="telegram" data-test-channel="telegram" class="secondary-button">Проверить подключение</button><button type="button" data-save-channel="telegram" class="primary-button">Сохранить</button><button type="button" data-disable-channel="telegram" class="danger-button" hidden>Отключить канал</button></div>
+              </article>
+
+              <article class="channel-config-card" data-channel-card="max">
+                <header><h3>MAX</h3><span class="channel-status">Не настроен</span></header>
+                <p class="channel-owner" data-channel-owner="max"></p>
+                <p class="channel-checked muted" data-channel-checked="max" hidden></p>
+                <p class="channel-error-box" data-channel-error="max" role="alert" hidden></p>
+                <label class="channel-toggle"><input id="channel-max-enabled" type="checkbox"> <span>Включить канал MAX</span></label>
+                <label for="channel-max-mode">Режим доставки<select id="channel-max-mode"><option value="webhook">Webhook (HTTPS)</option><option value="polling">Polling (локально / за NAT)</option></select></label>
+                <label for="builder-max-token">Токен бота<input id="builder-max-token" type="password" autocomplete="new-password" placeholder="Токен MAX"></label>
+                <div class="channel-webhook-fields" data-webhook-fields="max">
+                  <label for="channel-max-webhook-secret">Секрет вебхука (X-Max-Bot-Api-Secret)<input id="channel-max-webhook-secret" type="password" autocomplete="new-password" placeholder="Сгенерируется автоматически при сохранении"></label>
+                  <div class="channel-webhook-url-wrap" data-webhook-url-wrap="max" hidden>
+                    <label for="channel-max-webhook-url">URL вебхука</label>
+                    <div class="channel-copy-row"><input id="channel-max-webhook-url" readonly autocomplete="off" spellcheck="false"><button type="button" class="secondary-button" data-copy-webhook="max">Скопировать</button></div>
+                  </div>
+                  <label class="channel-toggle"><input id="channel-max-register-webhook" type="checkbox"> <span>Зарегистрировать webhook в MAX при проверке</span></label>
+                </div>
+                <div class="channel-actions"><button type="button" data-check-channel="max" data-test-channel="max" class="secondary-button">Проверить подключение</button><button type="button" data-save-channel="max" class="primary-button">Сохранить</button><button type="button" data-disable-channel="max" class="danger-button" hidden>Отключить канал</button></div>
+              </article>
+
+              <article class="channel-config-card" data-channel-card="email">
+                <header><h3>Почта (IMAP/SMTP)</h3><span class="channel-status">Не настроен</span></header>
+                <p class="channel-owner" data-channel-owner="email"></p>
+                <p class="channel-checked muted" data-channel-checked="email" hidden></p>
+                <p class="channel-error-box" data-channel-error="email" role="alert" hidden></p>
+                <label class="channel-toggle"><input id="channel-email-enabled" type="checkbox"> <span>Включить почтовый канал (IMAP/SMTP)</span></label>
+                <label for="builder-mail-hosts">IMAP / SMTP серверы<input id="builder-mail-hosts" placeholder="imap.mail.ru:993 / smtp.mail.ru:465"></label>
+                <label for="builder-mail-user">Почта (логин)<input id="builder-mail-user" type="email" placeholder="support@example.ru"></label>
+                <label for="builder-mail-password">Пароль приложения<input id="builder-mail-password" type="password" autocomplete="new-password" placeholder="Пароль приложения"></label>
+                <div class="channel-email-extra">
+                  <label for="channel-email-from">Адрес отправителя (From)<input id="channel-email-from" type="email" placeholder="support@example.ru"></label>
+                  <label for="channel-email-imap-folder">Папка IMAP<input id="channel-email-imap-folder" type="text" value="INBOX" maxlength="120"></label>
+                  <label class="channel-toggle"><input id="channel-email-tls" type="checkbox" checked> <span>Защищённое соединение TLS</span></label>
+                </div>
+                <div class="channel-actions"><button type="button" data-check-channel="email" data-test-channel="email" class="secondary-button">Проверить подключение</button><button type="button" data-save-channel="email" class="primary-button">Сохранить</button><button type="button" data-disable-channel="email" class="danger-button" hidden>Отключить канал</button></div>
+              </article>
+            </div><p class="muted">Секреты шифруются AES-256-GCM на сервере, никогда не возвращаются в GET-запросах и не сохраняются в браузере. При пустом поле секрета прежний ключ сохраняется.</p>
           </section>
           <section class="panel builder-block" data-settings-section="communication"><div class="builder-block-title"><div><h2>Отделы и стиль общения</h2><p>Управляйте маршрутизацией и шаблонами сообщений.</p></div></div>
             <div id="builder-departments" class="department-editor"></div><button id="add-builder-department" type="button" class="secondary-button">＋ Добавить отдел</button>
@@ -407,6 +458,7 @@
     <script src="/public-qr.js?v=1"></script>
     <script src="/dialogue.js?v=incidents-2"></script>
 <script src="/platform.js?v=2"></script>
+<script src="/channels-config.js?v=1"></script>
 <script src="/analytics.js?v=operator-timeline-1"></script>
 <script src="/dashboards.js?v=compact-7"></script>
 <script src="/optimization.js?v=rows-1"></script>

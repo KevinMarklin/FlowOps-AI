@@ -60,9 +60,12 @@ type WorkspaceSummary struct {
 	TicketsLast30d   int64      `json:"tickets_last_30d"`
 	TicketsOpen      int64      `json:"tickets_open"`
 	ActiveUsers      int64      `json:"active_users"`
-	AICallsToday     int64      `json:"ai_calls_today"`
-	AICallsTotal     int64      `json:"ai_calls_total"`
-	CreatedAt        time.Time  `json:"created_at"`
+	AICallsToday      int64      `json:"ai_calls_today"`
+	AICallsTotal      int64      `json:"ai_calls_total"`
+	ChannelsConnected int64      `json:"channels_connected"`
+	ChannelsError     int64      `json:"channels_error"`
+	LastChannelError  string     `json:"last_channel_error,omitempty"`
+	CreatedAt         time.Time  `json:"created_at"`
 }
 
 // WorkspacePatch carries validated updates for PATCH /platform-admin/api/workspaces/{tenant_id}.
@@ -131,11 +134,29 @@ type DeliveryQueueHealth struct {
 	OldestPendingAt *time.Time `json:"oldest_pending_at,omitempty"`
 }
 
-// HealthData reports DB health and delivery queue metrics.
+// ChannelErrorSummary exposes a redacted channel error without secrets or PII.
+type ChannelErrorSummary struct {
+	TenantID      string     `json:"tenant_id"`
+	ChannelType   string     `json:"channel_type"`
+	LastError     string     `json:"last_error"`
+	LastCheckedAt *time.Time `json:"last_checked_at,omitempty"`
+}
+
+// ChannelHealthSummary aggregates per-tenant channel states for SuperAdmin monitoring.
+type ChannelHealthSummary struct {
+	TotalConfigured int64                 `json:"total_configured"`
+	Connected       int64                 `json:"connected"`
+	Errors          int64                 `json:"errors"`
+	Paused          int64                 `json:"paused"`
+	RecentErrors    []ChannelErrorSummary `json:"recent_errors"`
+}
+
+// HealthData reports DB health, delivery queue metrics, and channel connectivity.
 type HealthData struct {
-	DBStatus    string              `json:"db_status"`
-	DBLatencyMS int64               `json:"db_latency_ms"`
-	Deliveries  DeliveryQueueHealth `json:"deliveries"`
+	DBStatus    string               `json:"db_status"`
+	DBLatencyMS int64                `json:"db_latency_ms"`
+	Deliveries  DeliveryQueueHealth  `json:"deliveries"`
+	Channels    ChannelHealthSummary `json:"channels"`
 }
 
 // Store abstracts persistence for the Platform SuperAdmin contour.

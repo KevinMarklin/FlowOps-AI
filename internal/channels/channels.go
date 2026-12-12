@@ -15,19 +15,32 @@ import (
 )
 
 type Config struct {
-	TenantID       string
-	StatusUpdate   func(string, string, string)
-	MetadataUpdate func(string, map[string]string)
-	TelegramToken  string
-	MaxToken       string
-	MaxAPIURL      string
-	MaxCAFile      string
-	MaxInsecureTLS bool // Deprecated: ignored; TLS verification is always enforced. Use MaxCAFile for private CAs.
-	MailIMAPHost   string
-	MailSMTPHost   string
-	MailUser       string
-	MailPassword   string
-	BuilderConfig  settings.Loader
+	TenantID              string
+	StatusUpdate          func(string, string, string)
+	MetadataUpdate        func(string, map[string]string)
+	TelegramToken         string
+	TelegramEnabled       bool
+	TelegramMode          string // "webhook" or "polling" (empty defaults to polling for legacy callers)
+	TelegramChannelID     string
+	TelegramWebhookSecret string
+	MaxToken              string
+	MaxEnabled            bool
+	MaxMode               string // "webhook" or "polling" (empty defaults to polling for legacy callers)
+	MaxChannelID          string
+	MaxWebhookSecret      string
+	MaxAPIURL             string
+	MaxCAFile             string
+	MaxInsecureTLS        bool // Deprecated: ignored; TLS verification is always enforced. Use MaxCAFile for private CAs.
+	EmailEnabledFlag      bool
+	MailIMAPHost          string
+	MailSMTPHost          string
+	MailUser              string
+	MailPassword          string
+	MailFrom              string
+	MailIMAPUser          string
+	MailIMAPPassword      string
+	MailIMAPFolder        string
+	BuilderConfig         settings.Loader
 }
 
 // ForTenant applies saved workspace settings on top of defaults, allowing
@@ -103,8 +116,32 @@ type IngestResult struct {
 
 type IngestFunc func(context.Context, models.IngestRequest) (IngestResult, error)
 
+func (c Config) telegramPollingEnabled() bool {
+	if strings.TrimSpace(c.TelegramToken) == "" {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(c.TelegramMode), DeliveryModeWebhook) {
+		return false
+	}
+	return true
+}
+
+func (c Config) maxPollingEnabled() bool {
+	if strings.TrimSpace(c.MaxToken) == "" {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(c.MaxMode), DeliveryModeWebhook) {
+		return false
+	}
+	return true
+}
+
 func (c Config) emailEnabled() bool {
-	return strings.TrimSpace(c.MailIMAPHost) != "" && strings.TrimSpace(c.MailSMTPHost) != "" && strings.TrimSpace(c.MailUser) != ""
+	user := strings.TrimSpace(c.MailUser)
+	if user == "" {
+		user = strings.TrimSpace(c.MailIMAPUser)
+	}
+	return strings.TrimSpace(c.MailIMAPHost) != "" && strings.TrimSpace(c.MailSMTPHost) != "" && user != ""
 }
 
 func (c Config) maxURL() string {

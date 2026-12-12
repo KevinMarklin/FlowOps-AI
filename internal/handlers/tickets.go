@@ -42,6 +42,7 @@ type TicketsHandler struct {
 	analyzer            *analyzer.Analyzer
 	dispatcher          *channels.Dispatcher
 	tenantDispatcher    *channels.TenantDispatcher
+	channelConnections  channels.ConnectionStore
 	builderConfig       settings.Loader
 	callbacks           *security.Callbacks
 }
@@ -182,6 +183,11 @@ func (h *TicketsHandler) WithBuilderConfig(loader settings.Loader) *TicketsHandl
 
 func (h *TicketsHandler) WithTenantDispatcher(dispatcher *channels.TenantDispatcher) *TicketsHandler {
 	h.tenantDispatcher = dispatcher
+	return h
+}
+
+func (h *TicketsHandler) WithChannelConnections(store channels.ConnectionStore) *TicketsHandler {
+	h.channelConnections = store
 	return h
 }
 

@@ -195,18 +195,39 @@ func pollIMAPMailbox(ctx context.Context, session *imapSession, cfg Config, inge
 	Info(string, ...any)
 	Error(string, ...any)
 }, send emailSender) error {
-	quotedUser, err := quoteIMAP(cfg.MailUser)
+	imapUser := strings.TrimSpace(cfg.MailIMAPUser)
+	if imapUser == "" {
+		imapUser = cfg.MailUser
+	}
+	imapPass := cfg.MailIMAPPassword
+	if imapPass == "" {
+		imapPass = cfg.MailPassword
+	}
+	quotedUser, err := quoteIMAP(imapUser)
 	if err != nil {
 		return err
 	}
-	quotedPass, err := quoteIMAP(cfg.MailPassword)
+	quotedPass, err := quoteIMAP(imapPass)
 	if err != nil {
 		return err
 	}
 	if _, err = session.command(ctx, "LOGIN "+quotedUser+" "+quotedPass); err != nil {
 		return err
 	}
-	selected, err := session.command(ctx, "SELECT INBOX")
+	folder := strings.TrimSpace(cfg.MailIMAPFolder)
+	if folder == "" {
+		folder = "INBOX"
+	}
+	if strings.ContainsAny(folder, "\r\n\x00\"") {
+		return errors.New("invalid IMAP folder")
+	}
+	selectCmd := "SELECT " + folder
+	if strings.ContainsAny(folder, " \t") {
+		if qf, qErr := quoteIMAP(folder); qErr == nil {
+			selectCmd = "SELECT " + qf
+		}
+	}
+	selected, err := session.command(ctx, selectCmd)
 	if err != nil {
 		return err
 	}
@@ -607,9 +628,13 @@ func sendEmail(ctx context.Context, cfg Config, to, subject string, ticketID int
 			return err
 		}
 	}
-	from, err := mail.ParseAddress(cfg.MailUser)
+	fromAddr := strings.TrimSpace(cfg.MailFrom)
+	if fromAddr == "" {
+		fromAddr = cfg.MailUser
+	}
+	from, err := mail.ParseAddress(fromAddr)
 	if err != nil {
-		from = &mail.Address{Address: cfg.MailUser}
+		from = &mail.Address{Address: fromAddr}
 	}
 	if err := client.Mail(from.Address); err != nil {
 		return err
@@ -674,9 +699,13 @@ func SendOTPEmail(ctx context.Context, cfg Config, to, orgName, code string) err
 			return err
 		}
 	}
-	from, err := mail.ParseAddress(cfg.MailUser)
+	fromAddr := strings.TrimSpace(cfg.MailFrom)
+	if fromAddr == "" {
+		fromAddr = cfg.MailUser
+	}
+	from, err := mail.ParseAddress(fromAddr)
 	if err != nil {
-		from = &mail.Address{Address: cfg.MailUser}
+		from = &mail.Address{Address: fromAddr}
 	}
 	if err := client.Mail(from.Address); err != nil {
 		return err

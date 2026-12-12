@@ -621,6 +621,31 @@
     setVal('#sa-health-failed', failed);
     setVal('#sa-health-processing', q.processing || 0);
     setVal('#sa-health-sent24h', q.sent_last_24h || 0);
+
+    const ch = h.channels || {};
+    const chConnected = Number(ch.connected || 0);
+    const chErrors = Number(ch.errors || 0);
+    const chPaused = Number(ch.paused || 0);
+    const chTotal = Number(ch.total_configured || 0);
+    const chBadge = $('#sa-health-channels-badge');
+    if (chBadge) {
+      chBadge.className = `sa-badge ${chErrors > 0 ? 'sa-badge-danger' : chConnected > 0 ? 'sa-badge-ok' : 'sa-badge-neutral'}`;
+      chBadge.textContent = chErrors > 0 ? `Ошибки: ${chErrors}` : chConnected > 0 ? 'Работают' : 'Нет активных';
+    }
+    setVal('#sa-health-ch-connected', chConnected);
+    setVal('#sa-health-ch-errors', chErrors);
+    setVal('#sa-health-ch-paused', chPaused);
+    setVal('#sa-health-ch-total', chTotal);
+    const chErrEl = $('#sa-health-ch-last-error');
+    if (chErrEl) {
+      const recent = Array.isArray(ch.recent_errors) ? ch.recent_errors : [];
+      if (recent.length > 0) {
+        const first = recent[0];
+        chErrEl.textContent = `${first.tenant_id} (${first.channel_type}): ${first.last_error}`;
+      } else {
+        chErrEl.textContent = 'Ошибок подключения каналов не зафиксировано.';
+      }
+    }
   }
 
   function formatAuditDetails(details) {

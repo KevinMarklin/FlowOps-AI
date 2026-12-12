@@ -140,6 +140,12 @@
 | PUT | `/api/v1/settings/channels` | Сохранение и проверка каналов |
 | DELETE | `/api/v1/settings/channels/{channel}` | Сохранение и проверка каналов |
 | POST | `/api/v1/settings/channels/{channel}/check` | Сохранение и проверка каналов |
+| GET | `/api/v1/channels` | Список per-tenant каналов (без секретов) |
+| PUT | `/api/v1/channels/{type}` | Сохранение зашифрованного per-tenant канала и hot-reload |
+| POST | `/api/v1/channels/{type}/test` | Проверка подключения и опциональная регистрация webhook |
+| DELETE | `/api/v1/channels/{type}` | Отключение канала и остановка воркера |
+| POST | `/api/v1/webhooks/telegram/{channel_id}` | Динамический webhook Telegram с проверкой секрета |
+| POST | `/api/v1/webhooks/max/{channel_id}` | Динамический webhook MAX с проверкой секрета |
 | GET | `/api/v1/integrations/1c` | Подключение и чтение 1С |
 | PUT | `/api/v1/integrations/1c` | Подключение и чтение 1С |
 | POST | `/api/v1/integrations/1c/check` | Подключение и чтение 1С |

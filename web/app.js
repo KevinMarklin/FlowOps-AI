@@ -95,6 +95,7 @@
   function clearWorkspaceData() {
 	window.FlowOpsSupportUI?.clear();
     window.FlowOpsPlatform?.clear();
+    window.FlowOpsChannels?.clear();
  window.FlowOpsGovernance?.clear();
  window.FlowOpsOperations?.clear();
  window.FlowOpsOneC?.clear();
@@ -1876,6 +1877,7 @@
         const disable = $('[data-disable-channel]', card);
         if (disable) disable.hidden = !active;
       });
+      if (typeof window !== 'undefined') await window.FlowOpsChannels?.load?.();
     } catch (error) {
       toast(error.message);
     }
