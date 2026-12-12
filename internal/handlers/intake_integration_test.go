@@ -54,6 +54,9 @@ func TestUniversityContextPersistsAndRetriesDoNotDuplicate(t *testing.T) {
 
 func TestSkipClarificationsCreatesTicketWithoutReasking(t *testing.T) {
 	db := replyTestDB(t)
+	if _, err := db.Exec(context.Background(), `INSERT INTO organization_ticket_forms(tenant_id,revision,definition) VALUES('default',0,'{"categories":[{"id":"equipment","label":"Оборудование"}],"fields":[]}') ON CONFLICT(tenant_id) DO UPDATE SET revision=0,definition=EXCLUDED.definition`); err != nil {
+		t.Fatal(err)
+	}
 	base, _ := knowledge.Load(t.TempDir())
 	h := NewTicketsHandler(db, slog.New(slog.NewTextHandler(io.Discard, nil)), analyzer.New(base))
 	calls := 0

@@ -65,7 +65,8 @@ func BotContext(ctx context.Context, db *pgxpool.Pool, sender string) (context.C
 	var p Principal
 	var active bool
 	var current, linked int64
-	err := db.QueryRow(ctx, `SELECT m.id,m.tenant_id,m.display_name,m.email,m.role,m.is_active,m.auth_version,l.auth_version FROM member_bot_links l JOIN workspace_members m ON m.id=l.member_id WHERE l.bot_tenant_id=$1 AND l.sender=$2`, TenantID(ctx), sender).Scan(&p.ID, &p.TenantID, &p.Name, &p.Email, &p.Role, &active, &current, &linked)
+	var wsStatus string
+	err := db.QueryRow(ctx, `SELECT m.id,m.tenant_id,m.display_name,m.email,m.role,m.is_active,m.auth_version,l.auth_version,w.status FROM member_bot_links l JOIN workspace_members m ON m.id=l.member_id JOIN workspaces w ON w.tenant_id=m.tenant_id WHERE l.bot_tenant_id=$1 AND l.sender=$2`, TenantID(ctx), sender).Scan(&p.ID, &p.TenantID, &p.Name, &p.Email, &p.Role, &active, &current, &linked, &wsStatus)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ctx, nil
 	}
@@ -75,8 +76,8 @@ func BotContext(ctx context.Context, db *pgxpool.Pool, sender string) (context.C
 	if !active || p.Role != "employee" || current != linked {
 		return ctx, errors.New("bot account link disabled")
 	}
-	if wsErr := CheckWorkspaceActive(ctx, db, p.TenantID); wsErr != nil {
-		return ctx, wsErr
+	if wsStatus == "suspended" || errors.Is(CheckWorkspaceActive(ctx, nil, p.TenantID), ErrWorkspaceSuspended) {
+		return ctx, ErrWorkspaceSuspended
 	}
 	return WithPrincipal(ctx, p), nil
 }
@@ -222,20 +223,22 @@ func LinkBotAccount(ctx context.Context, db *pgxpool.Pool, sender, code string) 
 		return err
 	}
 	defer tx.Rollback(ctx)
-	var memberID, tenant, role string
+	var memberID, tenant, role, wsStatus string
 	var version int64
 	var active bool
 	// Lock the member before consuming the code; issuance, unlink and reset all
 	// serialize on this identity. A code is only valid for one channel/version.
-	if tx.QueryRow(ctx, `SELECT m.id,m.tenant_id,m.role,m.auth_version,m.is_active FROM bot_link_codes c JOIN workspace_members m ON m.id=c.member_id WHERE c.token_hash=$1 AND c.channel=$2 AND c.expires_at>NOW() AND c.auth_version=m.auth_version FOR UPDATE OF m`, digest(code), channel).Scan(&memberID, &tenant, &role, &version, &active) != nil {
+	// Read workspaces.status inside the same transaction to avoid acquiring a
+	// second pgxpool connection while tx is open (prevents pool exhaustion deadlock).
+	if tx.QueryRow(ctx, `SELECT m.id,m.tenant_id,m.role,m.auth_version,m.is_active,w.status FROM bot_link_codes c JOIN workspace_members m ON m.id=c.member_id JOIN workspaces w ON w.tenant_id=m.tenant_id WHERE c.token_hash=$1 AND c.channel=$2 AND c.expires_at>NOW() AND c.auth_version=m.auth_version FOR UPDATE OF m`, digest(code), channel).Scan(&memberID, &tenant, &role, &version, &active, &wsStatus) != nil {
 		return ErrBotLinkInvalidCode
 	}
 	botTenant := TenantID(ctx)
 	if !active || role != "employee" || (botTenant != "default" && botTenant != tenant) {
 		return ErrBotLinkWorkspace
 	}
-	if wsErr := CheckWorkspaceActive(ctx, db, tenant); wsErr != nil {
-		return wsErr
+	if wsStatus == "suspended" || errors.Is(CheckWorkspaceActive(ctx, nil, tenant), ErrWorkspaceSuspended) {
+		return ErrWorkspaceSuspended
 	}
 	// A fresh authenticated code may refresh this exact binding, including a
 	// revoked auth_version. It must never replace a different member or sender.
